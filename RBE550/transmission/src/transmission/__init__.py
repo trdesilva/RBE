@@ -2,7 +2,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from geometry import Cylinder
-from collision import check_cylinders, check_hole
+from collision import check_cylinders, check_hole, check_bounded_plane, check_plane
 
 
 def test_check_cylinders() -> None:
@@ -57,9 +57,47 @@ def test_check_hole(show_figures: bool = True) -> None:
         print(f'[{status}] {name}: got {res} (expected {expected}) | obj: {c_obj}')
 
 
+def test_check_bounded_plane(show_figures: bool = True) -> None:
+    print("\n--- Running check_bounded_plane tests ---")
+    rect_xy = np.array([[-2.0, -2.0, 0.0],
+                        [ 2.0, -2.0, 0.0],
+                        [ 2.0,  2.0, 0.0],
+                        [-2.0,  2.0, 0.0]])
+
+    cases = [
+        ('1. Parallel axis within radius (collides)',
+         Cylinder((0, 0, 0.5), 1.0, 4, (1, 0, 0)), rect_xy, True),
+        ('2. Parallel axis outside radius (misses)',
+         Cylinder((0, 0, 2.5), 1.0, 4, (1, 0, 0)), rect_xy, False),
+        ('3. Perpendicular cylinder through rectangle',
+         Cylinder((0, 0, -1), 0.5, 3, (0, 0, 1)), rect_xy, True),
+        ('4. Perpendicular cylinder before plane (>1r)',
+         Cylinder((0, 0, 5), 0.5, 2, (0, 0, 1)), rect_xy, False),
+        ('5. Perpendicular cylinder before plane (<1r)',
+         Cylinder((0, 0, 0.5), 1.0, 2, (0, 0, 1)), rect_xy, False),
+        ('6. Tilted cylinder through rectangle',
+         Cylinder((0, 0, -1), 0.5, 3, (0.5, 0, 1)), rect_xy, True),
+        ('7. Tilted cylinder missing rectangle bounds',
+         Cylinder((0, 0, -1), 0.5, 3, (0.5, 0, 1)),
+         np.array([[10.0, 10.0, 0.0], [14.0, 10.0, 0.0], [14.0, 14.0, 0.0], [10.0, 14.0, 0.0]]), False),
+        ('8. Tilted cylinder axis far from plane (>1r)',
+         Cylinder((0, 0, 4), 0.5, 2, (0.2, 0, 1)), rect_xy, False),
+        ('9. 3D tilted plane with intersecting cylinder',
+         Cylinder((0, 0, 0), 0.5, 4, (0, 1, 1)),
+         np.array([[0.0, 2.0, 0.0], [2.0, 2.0, 0.0], [2.0, 2.0, 3.0], [0.0, 2.0, 3.0]]), True),
+    ]
+
+    for name, c_obj, rect, expected in cases:
+        fig = plt.figure() if show_figures else None
+        res = check_bounded_plane(c_obj, rect, fig)
+        status = 'PASS' if res == expected else 'FAIL'
+        print(f'[{status}] {name}: got {res} (expected {expected}) | obj: {c_obj}')
+
+
 def main() -> None:
     test_check_cylinders()
     test_check_hole(show_figures=True)
+    test_check_bounded_plane(show_figures=True)
     plt.show(block=True)
 
 
