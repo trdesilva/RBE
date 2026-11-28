@@ -136,7 +136,7 @@ def main() -> None:
                         Cylinder((case_thickness + case_length, 0, countershaft.origin[2]), bearing_radius, case_thickness, (1, 0, 0))]
     back_wall = CaseWall((1.5*case_thickness + case_length, 0, 0), case_thickness, case_width, case_height, back_wall_holes)
 
-    floor = CaseWall((case_thickness + 0.5*case_length, case_thickness + 0.5*case_width, 0), case_length, case_width, case_thickness, [])
+    floor = CaseWall((case_thickness + 0.5*case_length, 0, 0), case_length, case_width, case_thickness, [])
 
     left_wall_holes = [Box((0.75*(case_thickness + case_length), -(case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, -1, 0))]
     left_wall = CaseWall(((case_thickness + case_length)/2, -(case_width + case_thickness)/2, 0), case_length, case_thickness, case_height, left_wall_holes)
@@ -149,8 +149,8 @@ def main() -> None:
     fig = plt.figure(figsize=(12, 9))
     ax = fig.add_subplot(111, projection='3d')
 
-    mainshaft.render(ax, color='steelblue', alpha=0.7)
-    countershaft.render(ax, color='darkorange', alpha=0.7)
+    mainshaft.render(ax, color='steelblue', alpha=1.0)
+    countershaft.render(ax, color='darkorange', alpha=1.0)
     front_wall.render(ax, color='lightgray', alpha=0.25)
     back_wall.render(ax, color='lightgray', alpha=0.25)
     floor.render(ax, color='dimgray', alpha=0.3)
@@ -161,6 +161,7 @@ def main() -> None:
     ax.set_ylabel('Y')
     ax.set_zlabel('Z')
     ax.set_title('Transmission Visualization')
+    ax.set_aspect('equal')
 
     # Collision checks on mainshaft against countershaft and every CaseWall object
     print("\n--- Collision checks for mainshaft ---")
