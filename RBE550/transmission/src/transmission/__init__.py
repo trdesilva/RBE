@@ -1,8 +1,9 @@
 import matplotlib.pyplot as plt
 import numpy as np
 
-from geometry import Cylinder
+from geometry import Cylinder, Box
 from collision import check_cylinders, check_hole, check_bounded_plane, check_plane
+from parts import Shaft, CaseWall, stack_cylinder_args
 
 
 def test_check_cylinders() -> None:
@@ -95,9 +96,53 @@ def test_check_bounded_plane(show_figures: bool = True) -> None:
 
 
 def main() -> None:
-    test_check_cylinders()
-    test_check_hole(show_figures=True)
-    test_check_bounded_plane(show_figures=True)
+    bearing_radius = 40.
+    bearing_offset_height = 215.
+    cs_bearing_offset_height = 100.
+    case_thickness = 25.
+    case_length = 280.
+    case_width = 210.
+    case_height = 300.
+    primary_shaft_length = 330.
+    secondary_shaft_length = case_length + 2 * case_thickness
+    shaft_radius = 18.
+
+    ca = [(-primary_shaft_length/2, shaft_radius, primary_shaft_length)]
+    stack_cylinder_args(ca, 20, 90/2., 8)
+    stack_cylinder_args(ca, 0, 119.5/2, 30)
+    stack_cylinder_args(ca, 0, 90/2., 33)
+    stack_cylinder_args(ca, 0, 106/2., 25)
+    stack_cylinder_args(ca, 0, 90/2., 8)
+    stack_cylinder_args(ca, 0, 120/2., 25)
+    stack_cylinder_args(ca, 0, 119.5/2., 30)
+    stack_cylinder_args(ca, 0, 90/2., 8)
+    stack_cylinder_args(ca, 0, 90/2., 25)
+    mainshaft = Shaft(ca, (-85, 0, bearing_offset_height + case_thickness/2), (1, 0, 0))
+
+    ca = [(-secondary_shaft_length/2, shaft_radius, secondary_shaft_length)]
+    stack_cylinder_args(ca, 38, 100./2, 25)
+    stack_cylinder_args(ca, 38, 80./ 2, 25)
+    ca.append((134 - 115, 123.5/2, 25))
+    ca.append((159 - 115, 139.5/2, 25))
+    ca.append((275 - 115, 140./2, 25))
+    countershaft = Shaft(ca, (0.5*case_length + case_thickness, 0, cs_bearing_offset_height + 0.5*case_thickness), (1, 0, 0))
+
+    front_wall_holes = [Cylinder((0, 0, mainshaft.origin[2]), bearing_radius, case_thickness, (1, 0, 0)),
+                        Cylinder((0, 0, countershaft.origin[2]), bearing_radius, case_thickness, (1, 0, 0))]
+    front_wall = CaseWall((0.5*case_thickness, 0, 0), case_thickness, case_width, case_height, front_wall_holes)
+
+    back_wall_holes = [Cylinder((case_thickness + case_length, 0, mainshaft.origin[2]), bearing_radius, case_thickness, (1, 0, 0)),
+                        Cylinder((case_thickness + case_length, 0, countershaft.origin[2]), bearing_radius, case_thickness, (1, 0, 0))]
+    back_wall = CaseWall((1.5*case_thickness + case_length, 0, 0), case_thickness, case_width, case_height, back_wall_holes)
+
+    floor = CaseWall((case_thickness + 0.5*case_length, case_thickness + 0.5*case_width, 0), case_length, case_width, case_thickness, [])
+
+    left_wall_holes = [Box((0.75*(case_thickness + case_length), -(case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, -1, 0))]
+    left_wall = CaseWall(((case_thickness + case_length)/2, -(case_width + case_thickness)/2, 0), case_length, case_thickness, case_height, left_wall_holes)
+
+    right_wall_holes = [Box((0.75*(case_thickness + case_length), (case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, 1, 0)),]
+    right_wall = CaseWall(((case_thickness + case_length)/2, (case_width + case_thickness) / 2, 0), case_length,
+                         case_thickness, case_height, right_wall_holes)
     plt.show(block=True)
 
 

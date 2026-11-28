@@ -72,6 +72,11 @@ local_to_global = transform_cylinder
 transform_cylinder_to_global = transform_cylinder
 cylinder_to_global = transform_cylinder
 
+def stack_cylinder_args(cylinder_args, offset, radius, height):
+    last = cylinder_args[-1]
+    last_height = last[0] + last[2] if len(cylinder_args) > 1 else 0 # ignore the axle everything is stacked on
+    cylinder_args.append((last_height + offset, radius, height))
+    return cylinder_args
 
 class Shaft:
     def __init__(self, cylinder_args, origin, direction):
