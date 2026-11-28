@@ -43,7 +43,7 @@ def check_cylinders(c1: Cylinder, c2: Cylinder, fig: plt.Figure|None = None):
             return _on_test(c1, s, c2, w, t2) if 0 <= t1 <= 1 else _on_test(c2, w, c1, s, t1)
         else:
             # common normal intersects neither cylinder
-            return _off_test(c1, s, p, c2, w, q)
+            return _off_test(c1, s, c2, w)
     finally:
         if ax is not None:
             ax.set_aspect('equal')

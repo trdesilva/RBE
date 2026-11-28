@@ -2,6 +2,77 @@ import geometry as geo
 import collision as col
 import numpy as np
 
+
+def get_transform_matrix(origin, direction):
+    """
+    Constructs a 4x4 homogeneous transformation matrix that transforms coordinates
+    from the local frame (origin at `origin`, z-axis aligned to `direction`) to the
+    global coordinate frame.
+
+    :param origin: Origin vector of the local frame in the global coordinate frame.
+    :param direction: Global representation of the (0, 0, 1) direction vector of the local frame.
+    :return: 4x4 homogeneous transformation matrix as a numpy array.
+    """
+    origin = np.asarray(origin, dtype=float)
+    direction = np.asarray(direction, dtype=float)
+    d_norm = np.linalg.norm(direction)
+    d = direction / d_norm if d_norm > 0 else np.array([0.0, 0.0, 1.0])
+
+    z_local = np.array([0.0, 0.0, 1.0])
+    v = np.cross(z_local, d)
+    c = np.dot(z_local, d)
+    s = np.linalg.norm(v)
+
+    if s < 1e-12:
+        if c > 0:
+            R = np.eye(3)
+        else:
+            R = np.array([
+                [1.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0],
+                [0.0, 0.0, -1.0]
+            ])
+    else:
+        vx = np.array([
+            [0.0, -v[2], v[1]],
+            [v[2], 0.0, -v[0]],
+            [-v[1], v[0], 0.0]
+        ])
+        R = np.eye(3) + vx + (vx @ vx) / (1.0 + c)
+
+    T = np.eye(4)
+    T[:3, :3] = R
+    T[:3, 3] = origin
+    return T
+
+
+def transform_cylinder(cylinder: geo.Cylinder, origin, direction) -> geo.Cylinder:
+    """
+    Transform a Cylinder from the local coordinate frame to the global coordinate frame.
+
+    :param cylinder: A Cylinder in the local coordinate frame.
+    :param origin: The origin vector of the local frame in the global coordinate frame.
+    :param direction: The global representation of the (0, 0, 1) direction vector of the local frame.
+    :return: The corresponding global coordinate frame representation of the Cylinder.
+    """
+    T = get_transform_matrix(origin, direction)
+
+    orig_h = np.append(cylinder.origin, 1.0)
+    global_origin = (T @ orig_h)[:3]
+
+    dir_h = np.append(cylinder.direction, 0.0)
+    global_direction = (T @ dir_h)[:3]
+
+    return geo.Cylinder(global_origin, cylinder.radius, cylinder.height, global_direction)
+
+
+# Aliases for convenience and compatibility
+transform_to_global = transform_cylinder
+local_to_global = transform_cylinder
+transform_cylinder_to_global = transform_cylinder
+cylinder_to_global = transform_cylinder
+
+
 class Shaft:
     def __init__(self, cylinder_args, origin, direction):
         """
@@ -23,17 +94,21 @@ class Shaft:
         self.pitch_axis = geo.rodrigues_rotate(np.array([0, 1, 0]), direction_rot_axis, angle)
         self.yaw_axis = geo.rodrigues_rotate(np.array([1, 0, 0]), direction_rot_axis, angle)
 
+    def get_global_cylinders(self):
+        return [transform_cylinder(c, self.origin, self.direction) for c in self.cylinders]
+
     def collide(self, other):
-        # TODO transform cylinders to world coordinate frame before checks
+        cylinders_self = self.get_global_cylinders()
         if isinstance(other, Shaft):
-            for c1 in self.cylinders:
-                for c2 in other.cylinders:
+            cylinders_other = other.get_global_cylinders()
+            for c1 in cylinders_self:
+                for c2 in cylinders_other:
                     if col.check_cylinders(c1, c2):
                         return True
             return False
 
         elif isinstance(other, CaseWall):
-            for cyl in self.cylinders:
+            for cyl in cylinders_self:
                 for face in other.body.faces.values():
                     if col.check_bounded_plane(cyl, face.verts):
                         in_hole = False
@@ -71,6 +146,7 @@ class Shaft:
     def rot_yaw(self, angle):
         self.pitch_axis = geo.rodrigues_rotate(self.pitch_axis, self.yaw_axis, angle)
         self.direction = geo.rodrigues_rotate(self.direction, self.yaw_axis, angle)
+
 
 class CaseWall:
     """
