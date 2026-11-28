@@ -1,22 +1,30 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
+
 def rodrigues_rotate(vectors, axis, angle):
+    vectors = np.asarray(vectors, dtype=float)
+    axis = np.asarray(axis, dtype=float)
+    axis_norm = np.linalg.norm(axis)
+    if axis_norm == 0 or angle == 0:
+        return vectors.copy()
+    axis = axis / axis_norm
     if len(vectors.shape) > 1 and vectors.shape[1] > 1:
         return np.apply_along_axis(lambda v: rodrigues_rotate(v, axis, angle), 1, vectors)
     else:
         cross = np.cross(axis, vectors)
         return (axis * np.dot(axis, vectors) +
-               np.cross(np.cos(angle) * cross, axis) +
-               np.sin(angle) * cross)
+                np.cross(np.cos(angle) * cross, axis) +
+                np.sin(angle) * cross)
+
 
 class Cylinder:
     def __init__(self, origin, radius, height, direction):
-        self.origin = np.array(origin)
+        self.origin = np.array(origin, dtype=float)
         self.height = height
         self.radius = radius
         d_norm = np.linalg.norm(direction)
-        self.direction = np.array(direction)/d_norm if d_norm > 0 else np.array((0, 0, 1))
+        self.direction = np.array(direction, dtype=float)/d_norm if d_norm > 0 else np.array((0.0, 0.0, 1.0))
 
     def __repr__(self):
         return f'{self.radius}r x {self.height}h @ {self.origin}, {self.direction}'
@@ -89,35 +97,116 @@ class Cylinder:
 
     plot = render
 
+
 class Rectangle:
     def __init__(self, center, width, height, direction):
-        self.center = np.array(center)
-        self.direction = np.array(direction)
-        self.direction /= np.linalg.norm(self.direction)
-        relative_verts = np.column_stack([[self.center - width/2., self.center - height/2., 0],
-                                          [self.center + width/2., self.center - height/2., 0],
-                                          [self.center - width/2., self.center + height/2., 0],
-                                          [self.center + width/2., self.center + height/2., 0]])
+        self.center = np.asarray(center, dtype=float)
+        self.direction = np.asarray(direction, dtype=float)
+        d_norm = np.linalg.norm(self.direction)
+        self.direction = self.direction / d_norm if d_norm > 0 else np.array([0.0, 0.0, 1.0])
+        self.width = width
+        self.height = height
+
+        relative_verts = np.array([[-width/2., -height/2., 0.0],
+                                   [ width/2., -height/2., 0.0],
+                                   [ width/2.,  height/2., 0.0],
+                                   [-width/2.,  height/2., 0.0]])
         direction_rot_axis = np.cross([0, 0, 1], self.direction)
-        angle = np.asin(np.linalg.norm(direction_rot_axis))
-        self.verts = rodrigues_rotate(relative_verts, direction_rot_axis, angle)
+        axis_norm = np.linalg.norm(direction_rot_axis)
+        if axis_norm > 1e-12:
+            angle = np.asin(np.clip(axis_norm, -1.0, 1.0))
+            if self.direction[2] < 0:
+                angle = np.pi - angle
+            rot_verts = rodrigues_rotate(relative_verts, direction_rot_axis, angle)
+        elif self.direction[2] < 0:
+            rot_verts = rodrigues_rotate(relative_verts, np.array([1.0, 0.0, 0.0]), np.pi)
+        else:
+            rot_verts = relative_verts.copy()
+        self.verts = self.center + rot_verts
+
+    def render(self, fig, **kwargs):
+        """
+        Renders the Rectangle as a 3D surface in the given matplotlib figure or axes.
+        """
+        if hasattr(fig, 'plot_surface'):
+            ax = fig
+        elif hasattr(fig, 'axes'):
+            ax = None
+            for a in fig.axes:
+                if hasattr(a, 'plot_surface'):
+                    ax = a
+                    break
+            if ax is None:
+                ax = fig.add_subplot(111, projection='3d')
+        else:
+            raise TypeError(f"Expected a matplotlib Figure or Axes3D, got {type(fig)}")
+
+        verts = self.verts
+        X = np.array([[verts[0, 0], verts[1, 0]], [verts[3, 0], verts[2, 0]]])
+        Y = np.array([[verts[0, 1], verts[1, 1]], [verts[3, 1], verts[2, 1]]])
+        Z = np.array([[verts[0, 2], verts[1, 2]], [verts[3, 2], verts[2, 2]]])
+        ax.plot_surface(X, Y, Z, **kwargs)
+        return ax
+
+    plot = render
+
 
 class Box:
     def __init__(self, origin, width, length, height, direction):
-        self.origin = np.array(origin)
-        self.direction = np.array(direction)
-        self.direction /= np.linalg.norm(self.direction)
+        self.origin = np.asarray(origin, dtype=float)
+        self.direction = np.asarray(direction, dtype=float)
+        d_norm = np.linalg.norm(self.direction)
+        self.direction = self.direction / d_norm if d_norm > 0 else np.array([0.0, 0.0, 1.0])
+        self.width = width
+        self.length = length
+        self.height = height
         self.faces = {}
         # face_dir: normal unit vector pointing out in Box coordinate frame
         # dims: face width, face height
         # center_offset: center of face in Box coordinate frame (note: origin is in center of bottom face)
+        direction_rot_axis = np.cross([0, 0, 1], self.direction)
+        axis_norm = np.linalg.norm(direction_rot_axis)
+        if axis_norm > 1e-12:
+            angle = np.asin(np.clip(axis_norm, -1.0, 1.0))
+            if self.direction[2] < 0:
+                angle = np.pi - angle
+            rot_axis = direction_rot_axis
+        elif self.direction[2] < 0:
+            rot_axis = np.array([1.0, 0.0, 0.0])
+            angle = np.pi
+        else:
+            rot_axis = np.array([0.0, 0.0, 1.0])
+            angle = 0.0
+
         for face_dir, dims, center_offset in (((0, 0, -1), (width, length), (0, 0, 0)),
                                               ((0, 0, 1), (width, length), (0, 0, height)),
                                               ((0, -1, 0), (width, height), (0, -length/2., height/2.)),
                                               ((0, 1, 0), (width, height), (0., length/2., height/2.)),
                                               ((-1, 0, 0), (length, height), (-width/2., 0., height/2.)),
-                                              ((1, 0, 0), (length, height)), (width/2., 0., height/2.)):
-            direction_rot_axis = np.cross([0, 0, 1], self.direction)
-            angle = np.asin(np.linalg.norm(direction_rot_axis))
-            center_offset = rodrigues_rotate(center_offset, direction_rot_axis, angle)
-            self.faces[face_dir] = (Rectangle(self.origin + center_offset, *dims, rodrigues_rotate(face_dir, direction_rot_axis, angle)))
+                                              ((1, 0, 0), (length, height), (width/2., 0., height/2.))):
+            center_offset = rodrigues_rotate(center_offset, rot_axis, angle)
+            rotated_dir = rodrigues_rotate(face_dir, rot_axis, angle)
+            self.faces[face_dir] = Rectangle(self.origin + center_offset, *dims, rotated_dir)
+
+    def render(self, fig, **kwargs):
+        """
+        Renders all faces of the Box as 3D surfaces in the given matplotlib figure or axes.
+        """
+        if hasattr(fig, 'plot_surface'):
+            ax = fig
+        elif hasattr(fig, 'axes'):
+            ax = None
+            for a in fig.axes:
+                if hasattr(a, 'plot_surface'):
+                    ax = a
+                    break
+            if ax is None:
+                ax = fig.add_subplot(111, projection='3d')
+        else:
+            raise TypeError(f"Expected a matplotlib Figure or Axes3D, got {type(fig)}")
+
+        for face in self.faces.values():
+            face.render(ax, **kwargs)
+        return ax
+
+    plot = render

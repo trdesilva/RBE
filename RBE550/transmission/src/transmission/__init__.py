@@ -1,3 +1,4 @@
+import time
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -143,6 +144,50 @@ def main() -> None:
     right_wall_holes = [Box((0.75*(case_thickness + case_length), (case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, 1, 0)),]
     right_wall = CaseWall(((case_thickness + case_length)/2, (case_width + case_thickness) / 2, 0), case_length,
                          case_thickness, case_height, right_wall_holes)
+
+    # Render objects
+    fig = plt.figure(figsize=(12, 9))
+    ax = fig.add_subplot(111, projection='3d')
+
+    mainshaft.render(ax, color='steelblue', alpha=0.7)
+    countershaft.render(ax, color='darkorange', alpha=0.7)
+    front_wall.render(ax, color='lightgray', alpha=0.25)
+    back_wall.render(ax, color='lightgray', alpha=0.25)
+    floor.render(ax, color='dimgray', alpha=0.3)
+    left_wall.render(ax, color='lightgray', alpha=0.25)
+    right_wall.render(ax, color='lightgray', alpha=0.25)
+
+    ax.set_xlabel('X')
+    ax.set_ylabel('Y')
+    ax.set_zlabel('Z')
+    ax.set_title('Transmission Visualization')
+
+    # Collision checks on mainshaft against countershaft and every CaseWall object
+    print("\n--- Collision checks for mainshaft ---")
+    walls = [
+        ('front_wall', front_wall),
+        ('back_wall', back_wall),
+        ('floor', floor),
+        ('left_wall', left_wall),
+        ('right_wall', right_wall),
+    ]
+
+    t_start = time.perf_counter()
+
+    t0 = time.perf_counter()
+    cs_col = mainshaft.collide(countershaft)
+    t_cs = (time.perf_counter() - t0) * 1000.0
+    print(f"mainshaft vs countershaft: {cs_col} ({t_cs:.2f} ms)")
+
+    for name, wall in walls:
+        t0 = time.perf_counter()
+        w_col = mainshaft.collide(wall)
+        t_w = (time.perf_counter() - t0) * 1000.0
+        print(f"mainshaft vs {name}: {w_col} ({t_w:.2f} ms)")
+
+    total_time = (time.perf_counter() - t_start) * 1000.0
+    print(f"Total collision check time: {total_time:.2f} ms\n")
+
     plt.show(block=True)
 
 

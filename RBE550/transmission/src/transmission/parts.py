@@ -72,11 +72,13 @@ local_to_global = transform_cylinder
 transform_cylinder_to_global = transform_cylinder
 cylinder_to_global = transform_cylinder
 
+
 def stack_cylinder_args(cylinder_args, offset, radius, height):
     last = cylinder_args[-1]
-    last_height = last[0] + last[2] if len(cylinder_args) > 1 else 0 # ignore the axle everything is stacked on
+    last_height = last[0] + last[2] if len(cylinder_args) > 1 else 0  # ignore the axle everything is stacked on
     cylinder_args.append((last_height + offset, radius, height))
     return cylinder_args
+
 
 class Shaft:
     def __init__(self, cylinder_args, origin, direction):
@@ -93,14 +95,41 @@ class Shaft:
             self.cylinders.append(geo.Cylinder((0, 0, origin_z), radius, height, (0, 0, 1)))
         self.origin = origin
         d_norm = np.linalg.norm(direction)
-        self.direction = np.array(direction) / d_norm if d_norm > 0 else np.array((0, 0, 1))
+        self.direction = np.array(direction, dtype=float) / d_norm if d_norm > 0 else np.array((0.0, 0.0, 1.0))
         direction_rot_axis = np.cross([0, 0, 1], self.direction)
-        angle = np.asin(np.linalg.norm(direction_rot_axis))
+        angle = np.asin(np.clip(np.linalg.norm(direction_rot_axis), -1.0, 1.0))
         self.pitch_axis = geo.rodrigues_rotate(np.array([0, 1, 0]), direction_rot_axis, angle)
         self.yaw_axis = geo.rodrigues_rotate(np.array([1, 0, 0]), direction_rot_axis, angle)
 
     def get_global_cylinders(self):
         return [transform_cylinder(c, self.origin, self.direction) for c in self.cylinders]
+
+    def render(self, fig, **kwargs):
+        """
+        Renders the cylinders of the Shaft as 3D surfaces in the given matplotlib figure or axes.
+
+        :param fig: A matplotlib Figure or Axes3D instance.
+        :param kwargs: Additional keyword arguments passed to Cylinder.render (e.g., color, alpha).
+        :return: The 3D axes (Axes3D) containing the rendered shaft.
+        """
+        if hasattr(fig, 'plot_surface'):
+            ax = fig
+        elif hasattr(fig, 'axes'):
+            ax = None
+            for a in fig.axes:
+                if hasattr(a, 'plot_surface'):
+                    ax = a
+                    break
+            if ax is None:
+                ax = fig.add_subplot(111, projection='3d')
+        else:
+            raise TypeError(f"Expected a matplotlib Figure or Axes3D, got {type(fig)}")
+
+        for cyl in self.get_global_cylinders():
+            cyl.render(ax, **kwargs)
+        return ax
+
+    plot = render
 
     def collide(self, other):
         cylinders_self = self.get_global_cylinders()
@@ -160,3 +189,38 @@ class CaseWall:
     def __init__(self, origin, width, length, height, holes):
         self.body = geo.Box(origin, width, length, height, (0, 0, 1))
         self.holes = holes
+
+    def render(self, fig, render_holes=True, **kwargs):
+        """
+        Renders the CaseWall body and its holes as 3D surfaces in the given matplotlib figure or axes.
+
+        :param fig: A matplotlib Figure or Axes3D instance.
+        :param render_holes: Whether to also render holes in the wall.
+        :param kwargs: Keyword arguments passed to plot_surface for the wall body.
+        :return: The 3D axes (Axes3D) containing the rendered wall.
+        """
+        if hasattr(fig, 'plot_surface'):
+            ax = fig
+        elif hasattr(fig, 'axes'):
+            ax = None
+            for a in fig.axes:
+                if hasattr(a, 'plot_surface'):
+                    ax = a
+                    break
+            if ax is None:
+                ax = fig.add_subplot(111, projection='3d')
+        else:
+            raise TypeError(f"Expected a matplotlib Figure or Axes3D, got {type(fig)}")
+
+        self.body.render(ax, **kwargs)
+        if render_holes:
+            hole_kwargs = kwargs.copy()
+            hole_kwargs.setdefault('alpha', 0.4)
+            if 'color' not in hole_kwargs and 'facecolor' not in hole_kwargs and 'facecolors' not in hole_kwargs:
+                hole_kwargs['color'] = 'red'
+            for hole in self.holes:
+                if hasattr(hole, 'render'):
+                    hole.render(ax, **hole_kwargs)
+        return ax
+
+    plot = render
