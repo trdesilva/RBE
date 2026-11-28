@@ -4,6 +4,14 @@ import numpy as np
 
 class Shaft:
     def __init__(self, cylinder_args, origin, direction):
+        """
+        Construct a collection of cylinders representing an axle and gears mounted to it.
+        :param cylinder_args: A tuple of (origin_z, radius, height) representing the axle and gears on this Shaft as
+        concentric cylinders.
+        :param origin: The point that should be used as the center of rotation in the global coordinate frame. The
+        cylinders will be placed at the origin + (their origin_z * Shaft direction).
+        :param direction: The direction of the cylinders' axes (positive z-axis in the Shaft coordinate frame).
+        """
         self.cylinders = []
         for origin_z, radius, height in cylinder_args:
             self.cylinders.append(geo.Cylinder((0, 0, origin_z), radius, height, (0, 0, 1)))
@@ -65,6 +73,9 @@ class Shaft:
         self.direction = geo.rodrigues_rotate(self.direction, self.yaw_axis, angle)
 
 class CaseWall:
+    """
+    A wall of the transmission case, which is a rectangular prism that may have rectangular or cylindrical holes.
+    """
     def __init__(self, origin, width, length, height, holes):
         self.body = geo.Box(origin, width, length, height, (0, 0, 1))
         self.holes = holes
