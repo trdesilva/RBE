@@ -1,6 +1,14 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
+def rodrigues_rotate(vectors, axis, angle):
+    if len(vectors.shape) > 1 and vectors.shape[1] > 1:
+        return np.apply_along_axis(lambda v: rodrigues_rotate(v, axis, angle), 1, vectors)
+    else:
+        cross = np.cross(axis, vectors)
+        return (axis * np.dot(axis, vectors) +
+               np.cross(np.cos(angle) * cross, axis) +
+               np.sin(angle) * cross)
 
 class Cylinder:
     def __init__(self, origin, radius, height, direction):
@@ -80,3 +88,36 @@ class Cylinder:
         return ax
 
     plot = render
+
+class Rectangle:
+    def __init__(self, center, width, height, direction):
+        self.center = np.array(center)
+        self.direction = np.array(direction)
+        self.direction /= np.linalg.norm(self.direction)
+        relative_verts = np.column_stack([[self.center - width/2., self.center - height/2., 0],
+                                          [self.center + width/2., self.center - height/2., 0],
+                                          [self.center - width/2., self.center + height/2., 0],
+                                          [self.center + width/2., self.center + height/2., 0]])
+        direction_rot_axis = np.cross([0, 0, 1], self.direction)
+        angle = np.asin(np.linalg.norm(direction_rot_axis))
+        self.verts = rodrigues_rotate(relative_verts, direction_rot_axis, angle)
+
+class Box:
+    def __init__(self, origin, width, length, height, direction):
+        self.origin = np.array(origin)
+        self.direction = np.array(direction)
+        self.direction /= np.linalg.norm(self.direction)
+        self.faces = {}
+        # face_dir: normal unit vector pointing out in Box coordinate frame
+        # dims: face width, face height
+        # center_offset: center of face in Box coordinate frame (note: origin is in center of bottom face)
+        for face_dir, dims, center_offset in (((0, 0, -1), (width, length), (0, 0, 0)),
+                                              ((0, 0, 1), (width, length), (0, 0, height)),
+                                              ((0, -1, 0), (width, height), (0, -length/2., height/2.)),
+                                              ((0, 1, 0), (width, height), (0., length/2., height/2.)),
+                                              ((-1, 0, 0), (length, height), (-width/2., 0., height/2.)),
+                                              ((1, 0, 0), (length, height)), (width/2., 0., height/2.)):
+            direction_rot_axis = np.cross([0, 0, 1], self.direction)
+            angle = np.asin(np.linalg.norm(direction_rot_axis))
+            center_offset = rodrigues_rotate(center_offset, direction_rot_axis, angle)
+            self.faces[face_dir] = (Rectangle(self.origin + center_offset, *dims, rodrigues_rotate(face_dir, direction_rot_axis, angle)))
