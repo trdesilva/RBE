@@ -1,5 +1,5 @@
-import geometry as geo
-import collision as col
+import transmission.geometry as geo
+import transmission.collision as col
 import numpy as np
 from scipy.spatial.transform import Rotation
 

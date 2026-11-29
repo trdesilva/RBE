@@ -1,9 +1,9 @@
 import numpy as np
 import scipy.spatial as sp
 
-from parts import Shaft, CaseWall
-import parts
-import geometry as geo
+import transmission.parts as parts
+import transmission.geometry as geo
+from transmission.parts import Shaft, CaseWall
 
 MAX_NODES = 1000
 STEP_SIZE = 0.5
@@ -23,6 +23,7 @@ class RRTNode:
 def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box):
     root_node = RRTNode(shaft.origin, shaft.orientation)
     goal_node = RRTNode(goal_region.origin, goal_region.orientation)
+    node_set = {root_node}
     kd_tree = sp.cKDTree(root_node)
     temp_shaft = shaft.copy()
     while kd_tree.size < MAX_NODES:
@@ -46,7 +47,7 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
             q_new = temp_shaft.get_pose(as_np=True)
             distance = parts.pose_distance(q_new, q_next)
         if distance > 0:
-            kd_tree.
+            pass
 
 _rng = np.random.default_rng()
 _samples = np.empty((0,7))

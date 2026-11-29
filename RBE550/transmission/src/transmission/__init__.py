@@ -2,10 +2,26 @@ import time
 import matplotlib.pyplot as plt
 import numpy as np
 
-from geometry import Cylinder, Box
-from collision import check_cylinders, check_hole, check_bounded_plane, check_plane
-from parts import Shaft, CaseWall, stack_cylinder_args
+from transmission import geometry
+from transmission import collision
+from transmission import parts
+from transmission import planner
+from transmission.planner import (
+RRTNode
+)
 
+__all__ = [
+    'geometry',
+    'Cylinder',
+    'collision',
+    'parts',
+    'planner',
+    'RRTNode',
+]
+
+from transmission.geometry import Cylinder, Box
+from transmission.collision import check_cylinders, check_hole, check_bounded_plane, check_plane
+from transmission.parts import Shaft, CaseWall, stack_cylinder_args
 
 def test_check_cylinders() -> None:
     print("--- Running check_cylinders tests ---")

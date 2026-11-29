@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import mpl_toolkits.mplot3d as plt3
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-from geometry import Cylinder
+from transmission.geometry import Cylinder
 
 def check_cylinders(c1: Cylinder, c2: Cylinder, fig: plt.Figure|None = None):
     """
