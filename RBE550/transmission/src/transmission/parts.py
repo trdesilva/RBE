@@ -1,61 +1,58 @@
+import math
+import numpy as np
+import matplotlib.pyplot as plt
 import geometry as geo
 import collision as col
-import numpy as np
 
 
-def get_transform_matrix(origin, direction):
+def transform_cylinder(cylinder, origin, direction):
     """
-    Constructs a 4x4 homogeneous transformation matrix that transforms coordinates
-    from the local frame (origin at `origin`, z-axis aligned to `direction`) to the
-    global coordinate frame.
+    Transforms a Cylinder defined in its local frame (with axis along local z=(0,0,1))
+    to a global frame defined by `origin` and `direction`.
 
-    :param origin: Origin vector of the local frame in the global coordinate frame.
-    :param direction: Global representation of the (0, 0, 1) direction vector of the local frame.
-    :return: 4x4 homogeneous transformation matrix as a numpy array.
+    :param cylinder: geo.Cylinder instance in local coordinates
+    :param origin: (3,) array-like, global position of the local origin
+    :param direction: (3,) array-like, global direction of the cylinder axis
+    :return: transformed geo.Cylinder in global coordinates
     """
-    origin = np.asarray(origin, dtype=float)
-    direction = np.asarray(direction, dtype=float)
-    d_norm = np.linalg.norm(direction)
-    d = direction / d_norm if d_norm > 0 else np.array([0.0, 0.0, 1.0])
+    # Normalize global direction
+    d = np.array(direction, dtype=float)
+    norm_d = np.linalg.norm(d)
+    if norm_d == 0:
+        raise ValueError("Direction vector cannot be zero.")
+    d = d / norm_d
 
-    z_local = np.array([0.0, 0.0, 1.0])
-    v = np.cross(z_local, d)
-    c = np.dot(z_local, d)
+    # Local axis is z = (0, 0, 1)
+    z = np.array([0.0, 0.0, 1.0])
+
+    # Rotation matrix from z to d
+    v = np.cross(z, d)
     s = np.linalg.norm(v)
+    c = np.dot(z, d)
 
     if s < 1e-12:
         if c > 0:
             R = np.eye(3)
         else:
+            # 180 degree rotation around any axis perpendicular to z (e.g. x-axis)
             R = np.array([
                 [1.0, 0.0, 0.0],
                 [0.0, -1.0, 0.0],
                 [0.0, 0.0, -1.0]
             ])
     else:
+        # Rodrigues formula for rotation matrix
         vx = np.array([
             [0.0, -v[2], v[1]],
             [v[2], 0.0, -v[0]],
             [-v[1], v[0], 0.0]
         ])
-        R = np.eye(3) + vx + (vx @ vx) / (1.0 + c)
+        R = np.eye(3) + vx + (vx @ vx) * ((1.0 - c) / (s ** 2))
 
+    # Construct 4x4 homogeneous transformation matrix
     T = np.eye(4)
     T[:3, :3] = R
     T[:3, 3] = origin
-    return T
-
-
-def transform_cylinder(cylinder: geo.Cylinder, origin, direction) -> geo.Cylinder:
-    """
-    Transform a Cylinder from the local coordinate frame to the global coordinate frame.
-
-    :param cylinder: A Cylinder in the local coordinate frame.
-    :param origin: The origin vector of the local frame in the global coordinate frame.
-    :param direction: The global representation of the (0, 0, 1) direction vector of the local frame.
-    :return: The corresponding global coordinate frame representation of the Cylinder.
-    """
-    T = get_transform_matrix(origin, direction)
 
     orig_h = np.append(cylinder.origin, 1.0)
     global_origin = (T @ orig_h)[:3]
@@ -75,7 +72,7 @@ cylinder_to_global = transform_cylinder
 
 def stack_cylinder_args(cylinder_args, offset, radius, height):
     last = cylinder_args[-1]
-    last_height = last[0] + last[2] if len(cylinder_args) > 1 else 0  # ignore the axle everything is stacked on
+    last_height = last[0] + last[2] if len(cylinder_args) > 1 else cylinder_args[0][0]
     cylinder_args.append((last_height + offset, radius, height))
     return cylinder_args
 
@@ -90,9 +87,11 @@ class Shaft:
         cylinders will be placed at the origin + (their origin_z * Shaft direction).
         :param direction: The direction of the cylinders' axes (positive z-axis in the Shaft coordinate frame).
         """
+        # Shaft uses the centroid of the first Cylinder (midpoint along its axis) as its origin
+        midpoint_z = cylinder_args[0][0] + cylinder_args[0][2] / 2.0
         self.cylinders = []
         for origin_z, radius, height in cylinder_args:
-            self.cylinders.append(geo.Cylinder((0, 0, origin_z), radius, height, (0, 0, 1)))
+            self.cylinders.append(geo.Cylinder((0, 0, origin_z - midpoint_z), radius, height, (0, 0, 1)))
         self.origin = origin
         d_norm = np.linalg.norm(direction)
         self.direction = np.array(direction, dtype=float) / d_norm if d_norm > 0 else np.array((0.0, 0.0, 1.0))

@@ -99,7 +99,7 @@ class Cylinder:
 
 
 class Rectangle:
-    def __init__(self, center, width, height, direction):
+    def __init__(self, center, width, height, direction, verts=None):
         self.center = np.asarray(center, dtype=float)
         self.direction = np.asarray(direction, dtype=float)
         d_norm = np.linalg.norm(self.direction)
@@ -107,22 +107,25 @@ class Rectangle:
         self.width = width
         self.height = height
 
-        relative_verts = np.array([[-width/2., -height/2., 0.0],
-                                   [ width/2., -height/2., 0.0],
-                                   [ width/2.,  height/2., 0.0],
-                                   [-width/2.,  height/2., 0.0]])
-        direction_rot_axis = np.cross([0, 0, 1], self.direction)
-        axis_norm = np.linalg.norm(direction_rot_axis)
-        if axis_norm > 1e-12:
-            angle = np.asin(np.clip(axis_norm, -1.0, 1.0))
-            if self.direction[2] < 0:
-                angle = np.pi - angle
-            rot_verts = rodrigues_rotate(relative_verts, direction_rot_axis, angle)
-        elif self.direction[2] < 0:
-            rot_verts = rodrigues_rotate(relative_verts, np.array([1.0, 0.0, 0.0]), np.pi)
+        if verts is not None:
+            self.verts = np.asarray(verts, dtype=float)
         else:
-            rot_verts = relative_verts.copy()
-        self.verts = self.center + rot_verts
+            relative_verts = np.array([[-width/2., -height/2., 0.0],
+                                       [ width/2., -height/2., 0.0],
+                                       [ width/2.,  height/2., 0.0],
+                                       [-width/2.,  height/2., 0.0]])
+            direction_rot_axis = np.cross([0, 0, 1], self.direction)
+            axis_norm = np.linalg.norm(direction_rot_axis)
+            if axis_norm > 1e-12:
+                angle = np.asin(np.clip(axis_norm, -1.0, 1.0))
+                if self.direction[2] < 0:
+                    angle = np.pi - angle
+                rot_verts = rodrigues_rotate(relative_verts, direction_rot_axis, angle)
+            elif self.direction[2] < 0:
+                rot_verts = rodrigues_rotate(relative_verts, np.array([1.0, 0.0, 0.0]), np.pi)
+            else:
+                rot_verts = relative_verts.copy()
+            self.verts = self.center + rot_verts
 
     def render(self, fig, **kwargs):
         """
@@ -178,15 +181,24 @@ class Box:
             rot_axis = np.array([0.0, 0.0, 1.0])
             angle = 0.0
 
-        for face_dir, dims, center_offset in (((0, 0, -1), (width, length), (0, 0, 0)),
-                                              ((0, 0, 1), (width, length), (0, 0, height)),
-                                              ((0, -1, 0), (width, height), (0, -length/2., height/2.)),
-                                              ((0, 1, 0), (width, height), (0., length/2., height/2.)),
-                                              ((-1, 0, 0), (length, height), (-width/2., 0., height/2.)),
-                                              ((1, 0, 0), (length, height), (width/2., 0., height/2.))):
+        for face_dir, dims, center_offset, local_verts in (
+            ((0, 0, -1), (width, length), (0, 0, 0),
+             np.array([[-width/2., length/2., 0.0], [width/2., length/2., 0.0], [width/2., -length/2., 0.0], [-width/2., -length/2., 0.0]])),
+            ((0, 0, 1), (width, length), (0, 0, height),
+             np.array([[-width/2., -length/2., height], [width/2., -length/2., height], [width/2., length/2., height], [-width/2., length/2., height]])),
+            ((0, -1, 0), (width, height), (0, -length/2., height/2.),
+             np.array([[-width/2., -length/2., 0.0], [width/2., -length/2., 0.0], [width/2., -length/2., height], [-width/2., -length/2., height]])),
+            ((0, 1, 0), (width, height), (0., length/2., height/2.),
+             np.array([[width/2., length/2., 0.0], [-width/2., length/2., 0.0], [-width/2., length/2., height], [width/2., length/2., height]])),
+            ((-1, 0, 0), (length, height), (-width/2., 0., height/2.),
+             np.array([[-width/2., length/2., 0.0], [-width/2., -length/2., 0.0], [-width/2., -length/2., height], [-width/2., length/2., height]])),
+            ((1, 0, 0), (length, height), (width/2., 0., height/2.),
+             np.array([[width/2., -length/2., 0.0], [width/2., length/2., 0.0], [width/2., length/2., height], [width/2., -length/2., height]]))
+        ):
             center_offset = rodrigues_rotate(center_offset, rot_axis, angle)
             rotated_dir = rodrigues_rotate(face_dir, rot_axis, angle)
-            self.faces[face_dir] = Rectangle(self.origin + center_offset, *dims, rotated_dir)
+            rotated_verts = rodrigues_rotate(local_verts, rot_axis, angle) + self.origin
+            self.faces[face_dir] = Rectangle(self.origin + center_offset, *dims, rotated_dir, verts=rotated_verts)
 
     def render(self, fig, **kwargs):
         """

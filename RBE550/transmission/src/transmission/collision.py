@@ -451,8 +451,18 @@ def check_bounded_plane(cylinder: Cylinder, vertices: np.typing.NDArray, fig: pl
 
         if m_norm_sq < 1e-18:
             # Two planes are parallel (cylinder axis is perpendicular to the bounded plane)
-            # Check whether test point is inside the cylinder and terminate
-            result = 0.0 <= t <= 1.0
+            # Check whether cylinder penetrates plane and intersects the rectangle
+            if not (0.0 <= t <= 1.0):
+                if ax is not None:
+                    ax.set_title("Planes Parallel: No Collision")
+                return False
+            alpha = float(np.dot(tp - V0, u) / u_norm_sq)
+            beta = float(np.dot(tp - V0, v) / v_norm_sq)
+            alpha_c = np.clip(alpha, 0.0, 1.0)
+            beta_c = np.clip(beta, 0.0, 1.0)
+            closest_pt = V0 + alpha_c * u + beta_c * v
+            dist_sq = float(np.dot(tp - closest_pt, tp - closest_pt))
+            result = dist_sq <= (cylinder.radius ** 2) + 1e-9
             if ax is not None:
                 ax.set_title(f"Planes Parallel: {'Collision' if result else 'No Collision'}")
             return result

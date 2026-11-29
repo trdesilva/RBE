@@ -118,14 +118,14 @@ def main() -> None:
     stack_cylinder_args(ca, 0, 119.5/2., 30)
     stack_cylinder_args(ca, 0, 90/2., 8)
     stack_cylinder_args(ca, 0, 90/2., 25)
-    mainshaft = Shaft(ca, (-85, 0, bearing_offset_height + case_thickness/2), (1, 0, 0))
+    mainshaft = Shaft(ca, (85, 0, bearing_offset_height + case_thickness/2), (-1, 0, 0))
 
     ca = [(-secondary_shaft_length/2, shaft_radius, secondary_shaft_length)]
     stack_cylinder_args(ca, 38, 100./2, 25)
     stack_cylinder_args(ca, 38, 80./ 2, 25)
-    ca.append((134 - 115, 123.5/2, 25))
-    ca.append((159 - 115, 139.5/2, 25))
-    ca.append((275 - 115, 140./2, 25))
+    stack_cylinder_args(ca, 8, 123.5/2, 25)
+    stack_cylinder_args(ca, 0, 139.5/2, 25)
+    stack_cylinder_args(ca, 91, 140./2, 25)
     countershaft = Shaft(ca, (0.5*case_length + case_thickness, 0, cs_bearing_offset_height + 0.5*case_thickness), (1, 0, 0))
 
     front_wall_holes = [Cylinder((0, 0, mainshaft.origin[2]), bearing_radius, case_thickness, (1, 0, 0)),
@@ -139,10 +139,10 @@ def main() -> None:
     floor = CaseWall((case_thickness + 0.5*case_length, 0, 0), case_length, case_width, case_thickness, [])
 
     left_wall_holes = [Box((0.75*(case_thickness + case_length), -(case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, -1, 0))]
-    left_wall = CaseWall(((case_thickness + case_length)/2, -(case_width + case_thickness)/2, 0), case_length, case_thickness, case_height, left_wall_holes)
+    left_wall = CaseWall((case_thickness + (case_length/2), -(case_width + case_thickness)/2, 0), case_length, case_thickness, case_height, left_wall_holes)
 
     right_wall_holes = [Box((0.75*(case_thickness + case_length), (case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, 1, 0)),]
-    right_wall = CaseWall(((case_thickness + case_length)/2, (case_width + case_thickness) / 2, 0), case_length,
+    right_wall = CaseWall((case_thickness + (case_length/2), (case_width + case_thickness) / 2, 0), case_length,
                          case_thickness, case_height, right_wall_holes)
 
     # Render objects
@@ -151,11 +151,11 @@ def main() -> None:
 
     mainshaft.render(ax, color='steelblue', alpha=1.0)
     countershaft.render(ax, color='darkorange', alpha=1.0)
-    front_wall.render(ax, color='lightgray', alpha=0.25)
-    back_wall.render(ax, color='lightgray', alpha=0.25)
-    floor.render(ax, color='dimgray', alpha=0.3)
-    left_wall.render(ax, color='lightgray', alpha=0.25)
-    right_wall.render(ax, color='lightgray', alpha=0.25)
+    front_wall.render(ax, color='lightgray', alpha=0.4)
+    back_wall.render(ax, color='lightgray', alpha=0.4)
+    floor.render(ax, color='dimgray', alpha=0.4)
+    left_wall.render(ax, color='lightgray', alpha=0.4)
+    right_wall.render(ax, color='lightgray', alpha=0.4)
 
     ax.set_xlabel('X')
     ax.set_ylabel('Y')
