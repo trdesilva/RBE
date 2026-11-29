@@ -9,7 +9,9 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "numpy",
-    "matplotlib"
+    "matplotlib",
+    "scipy>=1.18.1",
+    "scipy-stubs~=1.18.1",
 ]
 
 [project.scripts]
