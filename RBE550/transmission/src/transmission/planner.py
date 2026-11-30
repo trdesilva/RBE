@@ -10,7 +10,7 @@ import transmission.geometry as geo
 from transmission.parts import Shaft, CaseWall
 
 MAX_NODES = 1000
-STEP_SIZE = 1
+STEP_SIZE = 1.5
 REWIRE_THRESHOLD = 30.
 SAMPLE_BOUND_X = (0, 350)
 SAMPLE_BOUND_Y = (-150, 225)
@@ -52,6 +52,16 @@ class RRTNode(AStar):
 
     def __repr__(self):
         return f'Node ({self.position}, {self.orientation}) -> {len(self.edges.keys())} edges'
+
+def _edge_collision_free(temp_shaft: Shaft, obstacles, pose1, pose2, dist: float) -> bool:
+    n_steps = max(1, int(np.ceil(dist / STEP_SIZE)))
+    for s in range(1, n_steps):
+        t = s / n_steps
+        temp_shaft.set_pose(*parts.interpolate_pose(pose1, pose2, t))
+        for o in obstacles:
+            if temp_shaft.collide(o):
+                return False
+    return True
 
 def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box, fig: plt.Figure | None = None):
     ax = None
@@ -116,7 +126,7 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
         t_step = STEP_SIZE / total_distance if total_distance > 0 else 1.0
         t = t_step
         while t < 1 and total_distance * (1 - t + t_step) > 0.1:
-            # interpolate about 1 pose distance unit (approx. translation in mm + rotation in rad) toward q_next from q_nearest
+            # interpolate about STEP_SIZE pose distance units toward q_next from q_nearest
             temp_shaft.set_pose(*parts.interpolate_pose(sample_to_pose(q_nearest), sample_to_pose(q_next), t))
             valid = True
             for o in obstacles:
@@ -133,34 +143,40 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
 
         if t > t_step:
             # we tried at least one valid pose on the way to q_next, so connect it to the tree
-            nearest_to_new = parts.pose_distance(sample_to_pose(q_new), sample_to_pose(q_nearest))
+            new_pose = sample_to_pose(q_new)
+            nearest_to_new = parts.pose_distance(new_pose, sample_to_pose(q_nearest))
             nearest_node = nodes[kd_i]
             best_cost = nearest_node.cost + nearest_to_new
-            # find the shortest path to the new node and connect there
+            # find the shortest collision-free path to the new node and connect there
+            candidates = []
             for d, i in zip(*kd_tree.query(q_new, int(np.ceil(MAX_NODES/10)))):
                 if d > REWIRE_THRESHOLD:
                     break
                 q_try = node_coords[i]
-                try_to_new = parts.pose_distance(sample_to_pose(q_new), sample_to_pose(q_try))
+                try_to_new = parts.pose_distance(new_pose, sample_to_pose(q_try))
                 try_node = nodes[i]
                 try_cost = try_node.cost + try_to_new
                 if try_cost < best_cost:
-                    best_cost = try_cost
-                    nearest_node = try_node
-                    nearest_to_new = try_to_new
+                    candidates.append((try_cost, try_to_new, try_node))
             for i in range(kd_tree_size, num_nodes):
                 q_try = node_coords[i]
                 if np.linalg.norm(q_try - q_new) > REWIRE_THRESHOLD:
                     continue
-                try_to_new = parts.pose_distance(sample_to_pose(q_new), sample_to_pose(q_try))
+                try_to_new = parts.pose_distance(new_pose, sample_to_pose(q_try))
                 try_node = nodes[i]
                 try_cost = try_node.cost + try_to_new
                 if try_cost < best_cost:
-                    best_cost = try_cost
-                    nearest_node = try_node
-                    nearest_to_new = try_to_new
+                    candidates.append((try_cost, try_to_new, try_node))
+            if candidates:
+                candidates.sort(key=lambda c: c[0])
+                for try_cost, try_to_new, try_node in candidates:
+                    if _edge_collision_free(temp_shaft, obstacles, (try_node.position, try_node.orientation), new_pose, try_to_new):
+                        best_cost = try_cost
+                        nearest_node = try_node
+                        nearest_to_new = try_to_new
+                        break
 
-            new_node = RRTNode(*sample_to_pose(q_new), parent=nearest_node, cost=best_cost)
+            new_node = RRTNode(*new_pose, parent=nearest_node, cost=best_cost)
             nearest_node.edges[new_node] = nearest_to_new
             nodes.append(new_node)
             node_coords[num_nodes] = q_new
@@ -311,7 +327,7 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
     return solution, solution_cost
 
 def animate_path(shaft: Shaft, path: list[RRTNode], fig: plt.Figure | None = None,
-                 step_size: float = 4.0, delay: float = 0.01, color: str = 'steelblue',
+                 step_size: float = 2.0, delay: float = 0.01, color: str = 'steelblue',
                  alpha: float = 1.0, repeat: bool = False):
     """
     Animates the shaft following the given path of RRTNode waypoints.

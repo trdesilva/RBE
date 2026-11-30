@@ -4,6 +4,10 @@ import transmission.collision as col
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+_HOLE_THETAS_128 = np.linspace(0.0, 2.0 * np.pi, 128, endpoint=False)
+_HOLE_COS_128 = np.cos(_HOLE_THETAS_128)[:, None]
+_HOLE_SIN_128 = np.sin(_HOLE_THETAS_128)[:, None]
+
 
 def rotation_from_z_to_vector(vec):
     """
@@ -116,7 +120,7 @@ def interpolate_pose(pose1, pose2, t):
     return pos_t, rot_t
 
 
-def pose_distance(pose1, pose2, weight_rot=10.0):
+def pose_distance(pose1, pose2, weight_rot=80.0):
     """
     Computes SE(3) distance between two poses:
     D = ||pos1 - pos2||_2 + weight_rot * angle(rot1, rot2).
@@ -198,10 +202,70 @@ def _is_point_in_box(pt, box: geo.Box) -> bool:
     return -1e-9 <= dz <= hz
 
 
+def _is_cylinder_in_cyl_hole(cyl: geo.Cylinder, hole: geo.Cylinder) -> bool:
+    if not col.check_cylinders(cyl, hole):
+        return False
+    dc = cyl.direction
+    dh = hole.direction
+    dot_d = float(np.dot(dc, dh))
+    rc = float(cyl.radius)
+    hc = float(cyl.height)
+    rh = float(hole.radius)
+    hh = float(hole.height)
+    diff0 = cyl.origin - hole.origin
+
+    if abs(dot_d) > 1.0 - 1e-12:
+        perp = diff0 - float(np.dot(diff0, dh)) * dh
+        return rc <= rh + 1e-7 and float(np.dot(perp, perp)) <= (rh - rc + 1e-7) ** 2
+
+    if not col.check_hole(cyl, hole):
+        return False
+
+    ref = np.array([1.0, 0.0, 0.0]) if abs(dc[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    u = np.cross(dc, ref)
+    u /= np.linalg.norm(u)
+    v = np.cross(dc, u)
+
+    w = rc * (_HOLE_COS_128 * u + _HOLE_SIN_128 * v)
+    p0 = diff0 + w
+    s0 = p0 @ dh
+    rh_sq = (rh + 1e-7) ** 2
+
+    if abs(dot_d) < 1e-9:
+        mask = (s0 >= -1e-9) & (s0 <= hh + 1e-9)
+        if not np.any(mask):
+            return False
+        for z in (0.0, hc):
+            pz = p0[mask] + z * dc
+            sz = pz @ dh
+            perp = pz - np.outer(sz, dh)
+            if np.any(np.sum(perp * perp, axis=1) > rh_sq):
+                return False
+        return True
+
+    z_a = -s0 / dot_d
+    z_b = (hh - s0) / dot_d
+    z_lo = np.maximum(0.0, np.minimum(z_a, z_b))
+    z_hi = np.minimum(hc, np.maximum(z_a, z_b))
+    mask = z_lo <= z_hi + 1e-9
+    if not np.any(mask):
+        return False
+
+    p0_m = p0[mask]
+    for z_end in (z_lo[mask], z_hi[mask]):
+        pz = p0_m + z_end[:, None] * dc
+        sz = pz @ dh
+        perp = pz - np.outer(sz, dh)
+        if np.any(np.sum(perp * perp, axis=1) > rh_sq):
+            return False
+    return True
+
+
 def _is_cylinder_in_hole(cyl: geo.Cylinder, holes) -> bool:
     for hole in holes:
-        if isinstance(hole, geo.Cylinder) and col.check_hole(cyl, hole):
-            return True
+        if isinstance(hole, geo.Cylinder):
+            if _is_cylinder_in_cyl_hole(cyl, hole):
+                return True
         elif isinstance(hole, geo.Box):
             through_side = False
             for hole_side in (hole.faces[(0, -1, 0)],
@@ -212,8 +276,10 @@ def _is_cylinder_in_hole(cyl: geo.Cylinder, holes) -> bool:
                     through_side = True
                     break
             if not through_side:
+                cyl_mid = cyl.origin + 0.5 * cyl.height * cyl.direction
                 if (col.check_bounded_plane(cyl, hole.faces[(0, 0, -1)].verts) or
-                        col.check_bounded_plane(cyl, hole.faces[(0, 0, 1)].verts)):
+                        col.check_bounded_plane(cyl, hole.faces[(0, 0, 1)].verts) or
+                        _is_point_in_box(cyl_mid, hole)):
                     return True
     return False
 
@@ -462,7 +528,15 @@ class Shaft:
                     candidate_faces.append((d_sq, face))
 
             if not candidate_faces:
-                return is_box and _is_point_in_box(mid_self, box)
+                if not _is_point_in_box(mid_self, box):
+                    return False
+                if is_box or not holes:
+                    return True
+                for cyl in self.get_global_cylinders():
+                    cyl_mid = cyl.origin + 0.5 * cyl.height * cyl.direction
+                    if _is_point_in_box(cyl_mid, box) and not _is_cylinder_in_hole(cyl, holes):
+                        return True
+                return False
 
             candidate_faces.sort(key=lambda item: item[0])
 
@@ -489,12 +563,24 @@ class Shaft:
                         if not in_hole_cache[idx]:
                             return True
 
-            if is_box:
-                if cylinders_self is None:
-                    return _is_point_in_box(mid_self, box)
-                for cyl in cylinders_self:
-                    cyl_mid = cyl.origin + 0.5 * cyl.height * cyl.direction
-                    if _is_point_in_box(cyl_mid, box):
+            if cylinders_self is None:
+                if not _is_point_in_box(mid_self, box):
+                    return False
+                if is_box or not has_holes:
+                    return True
+                cylinders_self = self.get_global_cylinders()
+                in_hole_cache = [None] * len(cylinders_self)
+
+            for idx, cyl in enumerate(cylinders_self):
+                if in_hole_cache is not None and in_hole_cache[idx] is True:
+                    continue
+                cyl_mid = cyl.origin + 0.5 * cyl.height * cyl.direction
+                if _is_point_in_box(cyl_mid, box):
+                    if in_hole_cache is None:
+                        return True
+                    if in_hole_cache[idx] is None:
+                        in_hole_cache[idx] = _is_cylinder_in_hole(cyl, holes)
+                    if not in_hole_cache[idx]:
                         return True
 
         return False

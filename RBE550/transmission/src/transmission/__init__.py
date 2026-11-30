@@ -215,6 +215,8 @@ def main() -> None:
     print(f"solution: {solution}\ncost: {solution_cost}")
     if solution is not None:
         animate_path(mainshaft, solution, fig=ax)
+        plt.pause(10)
+        mainshaft.clear_render()
     plt.show(block=True)
 
 if __name__ == '__main__':
