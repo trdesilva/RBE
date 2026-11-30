@@ -251,6 +251,7 @@ class Shaft:
             self.rotation = rotation_from_z_to_vector(orient_arg)
         else:
             raise ValueError(f"Invalid orientation/direction: {orient_arg}")
+        self.rendered_artists = []
 
     def _compute_bounding_cylinder(self):
         if self.cylinders:
@@ -355,6 +356,7 @@ class Shaft:
         s.bounding_cylinder = self.bounding_cylinder
         s._bounding_mid_z = self._bounding_mid_z
         s._bounding_sphere_r = self._bounding_sphere_r
+        s.rendered_artists = []
         return s
 
     def get_global_bounding_cylinder(self) -> tuple[geo.Cylinder, np.ndarray] | tuple[None, None]:
@@ -395,9 +397,21 @@ class Shaft:
         else:
             raise TypeError(f"Expected a matplotlib Figure or Axes3D, got {type(fig)}")
 
+        colls_before = len(ax.collections)
         for cyl in self.get_global_cylinders():
             cyl.render(ax, **kwargs)
+        self.rendered_artists = list(ax.collections[colls_before:])
         return ax
+
+    def clear_render(self):
+        """Removes previously rendered 3D surface collections from the axes."""
+        if hasattr(self, 'rendered_artists') and self.rendered_artists:
+            for art in self.rendered_artists:
+                try:
+                    art.remove()
+                except (ValueError, NotImplementedError):
+                    pass
+            self.rendered_artists.clear()
 
     plot = render
 

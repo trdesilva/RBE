@@ -57,8 +57,20 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
     ax = None
     sample_artists = []
     node_cyl_artists = []
-    path_artists = []
+    pending_edges = []
     complete_paths = []
+
+    rendered_shortest_path = None
+    rendered_median_path = None
+    rendered_longest_path = None
+
+    shortest_cyl_artists = []
+    shortest_line_artists = []
+    median_cyl_artists = []
+    median_line_artists = []
+    longest_cyl_artists = []
+    longest_line_artists = []
+
     if fig is not None:
         ax = fig if hasattr(fig, 'plot_surface') else (fig.axes[0] if fig.axes else fig.add_subplot(111, projection='3d'))
 
@@ -89,7 +101,7 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
                 parts.transform_cylinder(shaft.bounding_cylinder, s_pos, s_quat).render(ax, alpha=0.1, color='magenta')
             ax.plot([s_pos[0]], [s_pos[1]], [s_pos[2]], marker='o', markersize=3, color='magenta')
             sample_artists = list(ax.collections[colls_before:]) + list(ax.lines[lines_before:])
-            plt.pause(0.0001)
+            plt.pause(0.001)
 
         _, kd_i = kd_tree.query(q_next)
         if kd_tree_size < num_nodes:
@@ -154,14 +166,20 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
             node_coords[num_nodes] = q_new
             num_nodes += 1
             if ax is not None:
-                ax.plot([nearest_node.position[0], new_node.position[0]],
-                        [nearest_node.position[1], new_node.position[1]],
-                        [nearest_node.position[2], new_node.position[2]],
-                        color='blue', linewidth=1.0, alpha=0.7)
-                if solution is None and (num_nodes - 1) % 10 == 0 and shaft.bounding_cylinder is not None:
-                    colls_before = len(ax.collections)
-                    parts.transform_cylinder(shaft.bounding_cylinder, new_node.position, new_node.orientation).render(ax, alpha=0.1, color='cyan')
-                    node_cyl_artists.extend(ax.collections[colls_before:])
+                pending_edges.append((nearest_node.position, new_node.position))
+                if (num_nodes - 1) % 10 == 0:
+                    xs, ys, zs = [], [], []
+                    for p1, p2 in pending_edges:
+                        xs.extend([p1[0], p2[0], np.nan])
+                        ys.extend([p1[1], p2[1], np.nan])
+                        zs.extend([p1[2], p2[2], np.nan])
+                    ax.plot(xs, ys, zs, color='blue', linewidth=1.0, alpha=0.7)
+                    pending_edges.clear()
+
+                    if solution is None and shaft.bounding_cylinder is not None:
+                        colls_before = len(ax.collections)
+                        parts.transform_cylinder(shaft.bounding_cylinder, new_node.position, new_node.orientation).render(ax, alpha=0.1, color='cyan')
+                        node_cyl_artists.extend(ax.collections[colls_before:])
                     plt.pause(0.0001)
 
             if num_nodes - kd_tree_size >= kdtree_rebuild_interval or num_nodes == MAX_NODES:
@@ -179,77 +197,158 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
                 path.reverse()
                 complete_paths.append((best_cost, path))
                 complete_paths.sort(key=lambda x: x[0])
+
+                n_paths = len(complete_paths)
+                idx_shortest = 0
+                idx_longest = n_paths - 1
+                idx_median = n_paths // 2
+
+                target_shortest = complete_paths[idx_shortest][1]
+                target_longest = complete_paths[idx_longest][1] if idx_longest != idx_shortest else None
+                target_median = complete_paths[idx_median][1] if (idx_median != idx_shortest and idx_median != idx_longest) else None
+
                 if ax is not None:
                     if solution is None:
                         for art in node_cyl_artists:
                             art.remove()
                         node_cyl_artists.clear()
 
-                    for art in path_artists:
-                        art.remove()
-                    path_artists.clear()
+                    changed = False
 
-                    n_paths = len(complete_paths)
-                    idx_shortest = 0
-                    idx_longest = n_paths - 1
-                    idx_median = n_paths // 2
+                    if target_longest is not rendered_longest_path:
+                        changed = True
+                        for art in longest_cyl_artists:
+                            art.remove()
+                        longest_cyl_artists.clear()
+                        for art in longest_line_artists:
+                            art.remove()
+                        longest_line_artists.clear()
 
-                    if idx_longest != idx_shortest:
-                        longest_path = complete_paths[idx_longest][1]
-                        colls_before = len(ax.collections)
-                        lines_before = len(ax.lines)
-                        if shaft.bounding_cylinder is not None:
-                            i = 0
-                            for n in longest_path:
-                                if i % 4 == 0:
-                                    parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.05, color='red')
-                                i += 1
-                        sol_pts = np.array([n.position for n in longest_path])
-                        ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
-                                color='red', linewidth=2.0, label='Longest Path')
-                        path_artists.extend(ax.collections[colls_before:])
-                        path_artists.extend(ax.lines[lines_before:])
+                        if target_longest is not None:
+                            colls_before = len(ax.collections)
+                            lines_before = len(ax.lines)
+                            if shaft.bounding_cylinder is not None:
+                                for n in target_longest[::4]:
+                                    parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.1, color='red')
+                            longest_cyl_artists = list(ax.collections[colls_before:])
+                            sol_pts = np.array([n.position for n in target_longest])
+                            ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
+                                    color='red', linewidth=2.0, label='Longest Path')
+                            longest_line_artists = list(ax.lines[lines_before:])
+                        rendered_longest_path = target_longest
 
-                    if idx_median != idx_shortest and idx_median != idx_longest:
-                        median_path = complete_paths[idx_median][1]
-                        colls_before = len(ax.collections)
-                        lines_before = len(ax.lines)
-                        if shaft.bounding_cylinder is not None:
-                            i = 0
-                            for n in median_path:
-                                if i % 4 == 0:
-                                    parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.05, color='yellow')
-                                i += 1
-                        sol_pts = np.array([n.position for n in median_path])
-                        ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
-                                color='yellow', linewidth=2.0, label='Median Path')
-                        path_artists.extend(ax.collections[colls_before:])
-                        path_artists.extend(ax.lines[lines_before:])
+                    if target_median is not rendered_median_path:
+                        changed = True
+                        for art in median_cyl_artists:
+                            art.remove()
+                        median_cyl_artists.clear()
+                        for art in median_line_artists:
+                            art.remove()
+                        median_line_artists.clear()
 
-                    shortest_path = complete_paths[idx_shortest][1]
-                    colls_before = len(ax.collections)
-                    lines_before = len(ax.lines)
-                    if shaft.bounding_cylinder is not None:
-                        i = 0
-                        for n in shortest_path:
-                            if i % 4 == 0:
-                                parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.1, color='green')
-                            i += 1
-                    sol_pts = np.array([n.position for n in shortest_path])
-                    ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
-                            color='lime', linewidth=3.0, label='Solution Path')
-                    path_artists.extend(ax.collections[colls_before:])
-                    path_artists.extend(ax.lines[lines_before:])
+                        if target_median is not None:
+                            colls_before = len(ax.collections)
+                            lines_before = len(ax.lines)
+                            if shaft.bounding_cylinder is not None:
+                                for n in target_median[::4]:
+                                    parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.1, color='yellow')
+                            median_cyl_artists = list(ax.collections[colls_before:])
+                            sol_pts = np.array([n.position for n in target_median])
+                            ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
+                                    color='yellow', linewidth=2.0, label='Median Path')
+                            median_line_artists = list(ax.lines[lines_before:])
+                        rendered_median_path = target_median
 
-                    plt.pause(0.0001)
+                    if target_shortest is not rendered_shortest_path:
+                        changed = True
+                        for art in shortest_cyl_artists:
+                            art.remove()
+                        shortest_cyl_artists.clear()
+                        for art in shortest_line_artists:
+                            art.remove()
+                        shortest_line_artists.clear()
 
-                solution = complete_paths[0][1]
+                        if target_shortest is not None:
+                            colls_before = len(ax.collections)
+                            lines_before = len(ax.lines)
+                            if shaft.bounding_cylinder is not None:
+                                for n in target_shortest[::4]:
+                                    parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.1, color='green')
+                            shortest_cyl_artists = list(ax.collections[colls_before:])
+                            sol_pts = np.array([n.position for n in target_shortest])
+                            ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
+                                    color='lime', linewidth=3.0, label='Solution Path')
+                            shortest_line_artists = list(ax.lines[lines_before:])
+                        rendered_shortest_path = target_shortest
+
+                    if changed:
+                        plt.pause(0.001)
+
+                solution = target_shortest
                 solution_cost = complete_paths[0][0]
 
     for art in sample_artists:
         art.remove()
 
+    if ax is not None and pending_edges:
+        xs, ys, zs = [], [], []
+        for p1, p2 in pending_edges:
+            xs.extend([p1[0], p2[0], np.nan])
+            ys.extend([p1[1], p2[1], np.nan])
+            zs.extend([p1[2], p2[2], np.nan])
+        ax.plot(xs, ys, zs, color='blue', linewidth=1.0, alpha=0.7)
+        pending_edges.clear()
+
+    if solution is not None:
+        for art in (shortest_cyl_artists + median_cyl_artists + longest_cyl_artists):
+            art.remove()
+        shortest_cyl_artists.clear()
+        median_cyl_artists.clear()
+        longest_cyl_artists.clear()
+        if ax is not None:
+            plt.pause(0.001)
+
     return solution, solution_cost
+
+def animate_path(shaft: Shaft, path: list[RRTNode], fig: plt.Figure | None = None,
+                 step_size: float = 4.0, delay: float = 0.01, color: str = 'steelblue',
+                 alpha: float = 1.0, repeat: bool = False):
+    """
+    Animates the shaft following the given path of RRTNode waypoints.
+    Interpolates poses between consecutive nodes for smooth motion.
+    """
+    if not path or fig is None:
+        return
+
+    ax = fig if hasattr(fig, 'plot_surface') else (fig.axes[0] if fig.axes else None)
+    if ax is None:
+        return
+
+    # Generate interpolated poses along the path
+    poses = []
+    for i in range(len(path) - 1):
+        n1 = path[i]
+        n2 = path[i + 1]
+        p1 = (n1.position, n1.orientation)
+        p2 = (n2.position, n2.orientation)
+        dist = parts.pose_distance(p1, p2)
+        n_steps = max(1, int(np.ceil(dist / step_size)))
+        for s in range(n_steps):
+            t = s / n_steps
+            pos_t, rot_t = parts.interpolate_pose(p1, p2, t)
+            poses.append((pos_t, rot_t.as_quat()))
+    poses.append((path[-1].position, path[-1].orientation))
+
+    first_pass = True
+    ax.view_init(elev=30, azim=35)
+    while first_pass or repeat:
+        first_pass = False
+        for pos, rot in poses:
+            shaft.clear_render()
+            shaft.set_pose(pos, rot)
+            shaft.render(ax, color=color, alpha=alpha)
+            ax.azim += 1.5
+            plt.pause(delay)
 
 _rng = np.random.default_rng()
 _samples = np.empty((0,7))

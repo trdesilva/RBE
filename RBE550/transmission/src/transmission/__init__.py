@@ -22,7 +22,7 @@ __all__ = [
 from transmission.geometry import Cylinder, Box
 from transmission.collision import check_cylinders, check_hole, check_bounded_plane, check_plane
 from transmission.parts import Shaft, CaseWall, stack_cylinder_args
-from transmission.planner import rrt_star
+from transmission.planner import rrt_star, animate_path
 
 def test_check_cylinders() -> None:
     print("--- Running check_cylinders tests ---")
@@ -155,10 +155,10 @@ def main() -> None:
 
     floor = CaseWall((case_thickness + 0.5*case_length, 0, 0), case_length, case_width, case_thickness, [])
 
-    left_wall_holes = [Box((0.75*(case_thickness + case_length), -(case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, -1, 0))]
+    left_wall_holes = [Box((0.75 * (case_thickness + case_length), -case_width / 2, (0.2 + 0.45 / 2) * case_height), 0.35 * case_length, 0.45 * case_height, case_thickness, (0, -1, 0))]
     left_wall = CaseWall((case_thickness + (case_length/2), -(case_width + case_thickness)/2, 0), case_length, case_thickness, case_height, left_wall_holes)
 
-    right_wall_holes = [Box((0.75*(case_thickness + case_length), (case_width + case_thickness)/2, (0.2 + 0.45/2) * case_height), 0.35*case_length, 0.45*case_height, case_thickness, (0, 1, 0)),]
+    right_wall_holes = [Box((0.75 * (case_thickness + case_length), case_width / 2, (0.2 + 0.45 / 2) * case_height), 0.35 * case_length, 0.45 * case_height, case_thickness, (0, 1, 0)), ]
     right_wall = CaseWall((case_thickness + (case_length/2), (case_width + case_thickness) / 2, 0), case_length,
                          case_thickness, case_height, right_wall_holes)
 
@@ -167,6 +167,7 @@ def main() -> None:
     # Render objects
     fig = plt.figure(figsize=(12, 9))
     ax = fig.add_subplot(111, projection='3d')
+    ax.view_init(elev=30, azim=35)
 
     mainshaft.render(ax, color='steelblue', alpha=1.0)
     countershaft.render(ax, color='darkorange', alpha=1.0)
@@ -210,7 +211,10 @@ def main() -> None:
     print(f"Total collision check time: {total_time:.2f} ms\n")
 
     # Run RRT* expanding into the same figure and axes
-    print(rrt_star(mainshaft, [countershaft, front_wall, back_wall, right_wall, left_wall, floor], goal_region, fig=ax))
+    solution, solution_cost = rrt_star(mainshaft, [countershaft, front_wall, back_wall, right_wall, left_wall, floor], goal_region, fig=ax)
+    print(f"solution: {solution}\ncost: {solution_cost}")
+    if solution is not None:
+        animate_path(mainshaft, solution, fig=ax)
     plt.show(block=True)
 
 if __name__ == '__main__':
