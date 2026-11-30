@@ -13,7 +13,7 @@ MAX_NODES = 1000
 STEP_SIZE = 1
 REWIRE_THRESHOLD = 30.
 SAMPLE_BOUND_X = (0, 350)
-SAMPLE_BOUND_Y = (-150, 200)
+SAMPLE_BOUND_Y = (-150, 225)
 SAMPLE_BOUND_Z = (0, 400)
 
 class RRTNode(AStar):
@@ -50,9 +50,15 @@ class RRTNode(AStar):
             return np.allclose(self.__array__(), np.array(o))
         return False
 
+    def __repr__(self):
+        return f'Node ({self.position}, {self.orientation}) -> {len(self.edges.keys())} edges'
+
 def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box, fig: plt.Figure | None = None):
     ax = None
     sample_artists = []
+    node_cyl_artists = []
+    path_artists = []
+    complete_paths = []
     if fig is not None:
         ax = fig if hasattr(fig, 'plot_surface') else (fig.axes[0] if fig.axes else fig.add_subplot(111, projection='3d'))
 
@@ -73,13 +79,17 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
     while num_nodes < MAX_NODES:
         q_next = _sample(goal_node)
         sample_count += 1
-        if ax is not None and sample_count % 10 == 0 and shaft.bounding_cylinder is not None:
+        if ax is not None and sample_count % 10 == 0:
             for art in sample_artists:
                 art.remove()
+            s_pos, s_quat = sample_to_pose(q_next)
             colls_before = len(ax.collections)
-            parts.transform_cylinder(shaft.bounding_cylinder, *sample_to_pose(q_next)).render(ax, alpha=0.1, color='magenta')
-            sample_artists = list(ax.collections[colls_before:])
-            plt.pause(0.001)
+            lines_before = len(ax.lines)
+            if shaft.bounding_cylinder is not None:
+                parts.transform_cylinder(shaft.bounding_cylinder, s_pos, s_quat).render(ax, alpha=0.1, color='magenta')
+            ax.plot([s_pos[0]], [s_pos[1]], [s_pos[2]], marker='o', markersize=3, color='magenta')
+            sample_artists = list(ax.collections[colls_before:]) + list(ax.lines[lines_before:])
+            plt.pause(0.0001)
 
         _, kd_i = kd_tree.query(q_next)
         if kd_tree_size < num_nodes:
@@ -148,9 +158,11 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
                         [nearest_node.position[1], new_node.position[1]],
                         [nearest_node.position[2], new_node.position[2]],
                         color='blue', linewidth=1.0, alpha=0.7)
-                if (num_nodes - 1) % 10 == 0 and shaft.bounding_cylinder is not None:
+                if solution is None and (num_nodes - 1) % 10 == 0 and shaft.bounding_cylinder is not None:
+                    colls_before = len(ax.collections)
                     parts.transform_cylinder(shaft.bounding_cylinder, new_node.position, new_node.orientation).render(ax, alpha=0.1, color='cyan')
-                    plt.pause(0.001)
+                    node_cyl_artists.extend(ax.collections[colls_before:])
+                    plt.pause(0.0001)
 
             if num_nodes - kd_tree_size >= kdtree_rebuild_interval or num_nodes == MAX_NODES:
                 kd_tree = sp.KDTree(node_coords[:num_nodes])
@@ -159,14 +171,80 @@ def rrt_star(shaft: Shaft, obstacles: list[Shaft|CaseWall], goal_region: geo.Box
             temp_shaft.set_pose(new_node.position, new_node.orientation)
             if temp_shaft.collide(goal_region):
                 print(f'found solution with cost {best_cost} after {num_nodes} nodes added')
-                if best_cost < solution_cost:
-                    solution = []
-                    curr = new_node
-                    while curr is not None:
-                        solution.append(curr)
-                        curr = curr.parent
-                    solution.reverse()
-                    solution_cost = best_cost
+                path = []
+                curr = new_node
+                while curr is not None:
+                    path.append(curr)
+                    curr = curr.parent
+                path.reverse()
+                complete_paths.append((best_cost, path))
+                complete_paths.sort(key=lambda x: x[0])
+                if ax is not None:
+                    if solution is None:
+                        for art in node_cyl_artists:
+                            art.remove()
+                        node_cyl_artists.clear()
+
+                    for art in path_artists:
+                        art.remove()
+                    path_artists.clear()
+
+                    n_paths = len(complete_paths)
+                    idx_shortest = 0
+                    idx_longest = n_paths - 1
+                    idx_median = n_paths // 2
+
+                    if idx_longest != idx_shortest:
+                        longest_path = complete_paths[idx_longest][1]
+                        colls_before = len(ax.collections)
+                        lines_before = len(ax.lines)
+                        if shaft.bounding_cylinder is not None:
+                            i = 0
+                            for n in longest_path:
+                                if i % 4 == 0:
+                                    parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.05, color='red')
+                                i += 1
+                        sol_pts = np.array([n.position for n in longest_path])
+                        ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
+                                color='red', linewidth=2.0, label='Longest Path')
+                        path_artists.extend(ax.collections[colls_before:])
+                        path_artists.extend(ax.lines[lines_before:])
+
+                    if idx_median != idx_shortest and idx_median != idx_longest:
+                        median_path = complete_paths[idx_median][1]
+                        colls_before = len(ax.collections)
+                        lines_before = len(ax.lines)
+                        if shaft.bounding_cylinder is not None:
+                            i = 0
+                            for n in median_path:
+                                if i % 4 == 0:
+                                    parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.05, color='yellow')
+                                i += 1
+                        sol_pts = np.array([n.position for n in median_path])
+                        ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
+                                color='yellow', linewidth=2.0, label='Median Path')
+                        path_artists.extend(ax.collections[colls_before:])
+                        path_artists.extend(ax.lines[lines_before:])
+
+                    shortest_path = complete_paths[idx_shortest][1]
+                    colls_before = len(ax.collections)
+                    lines_before = len(ax.lines)
+                    if shaft.bounding_cylinder is not None:
+                        i = 0
+                        for n in shortest_path:
+                            if i % 4 == 0:
+                                parts.transform_cylinder(shaft.bounding_cylinder, n.position, n.orientation).render(ax, alpha=0.1, color='green')
+                            i += 1
+                    sol_pts = np.array([n.position for n in shortest_path])
+                    ax.plot(sol_pts[:, 0], sol_pts[:, 1], sol_pts[:, 2],
+                            color='lime', linewidth=3.0, label='Solution Path')
+                    path_artists.extend(ax.collections[colls_before:])
+                    path_artists.extend(ax.lines[lines_before:])
+
+                    plt.pause(0.0001)
+
+                solution = complete_paths[0][1]
+                solution_cost = complete_paths[0][0]
 
     for art in sample_artists:
         art.remove()
@@ -183,13 +261,13 @@ def _sample(q_goal: RRTNode):
             return q_goal.__array__()
         else:
             _next_sample = 0
-            _samples = np.column_stack((_rng.uniform(*SAMPLE_BOUND_X, 20),
-                                        _rng.uniform(*SAMPLE_BOUND_Y, 20),
-                                        _rng.uniform(*SAMPLE_BOUND_Z, 20),
-                                        _rng.uniform(-1, 1, 20), # quat_x
-                                        _rng.uniform(-1, 1, 20), # quat_y
-                                        _rng.uniform(-1, 1, 20), # quat_z
-                                        _rng.uniform(-1, 1, 20))) # quat_w
+            _samples = np.column_stack((_rng.uniform(*SAMPLE_BOUND_X, 10),
+                                        _rng.uniform(*SAMPLE_BOUND_Y, 10),
+                                        _rng.uniform(*SAMPLE_BOUND_Z, 10),
+                                        _rng.uniform(-1, 1, 10), # quat_x
+                                        _rng.uniform(-1, 1, 10), # quat_y
+                                        _rng.uniform(-1, 1, 10), # quat_z
+                                        _rng.uniform(-1, 1, 10))) # quat_w
             _samples[:, 3:] /= np.linalg.norm(_samples[:, 3:], axis=1, keepdims=True)
 
     result = _samples[_next_sample]

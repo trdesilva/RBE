@@ -116,7 +116,7 @@ def interpolate_pose(pose1, pose2, t):
     return pos_t, rot_t
 
 
-def pose_distance(pose1, pose2, weight_rot=1.0):
+def pose_distance(pose1, pose2, weight_rot=10.0):
     """
     Computes SE(3) distance between two poses:
     D = ||pos1 - pos2||_2 + weight_rot * angle(rot1, rot2).
