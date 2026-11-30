@@ -260,7 +260,7 @@ class Shaft:
 
     def get_pose(self, as_np = False) -> tuple[np.ndarray, np.ndarray]|np.ndarray:
         """Returns (origin, quaternion [x, y, z, w])."""
-        return self.origin.copy(), self.orientation.copy() if not as_np else np.array([self.origin, self.orientation])
+        return (self.origin.copy(), self.orientation.copy()) if not as_np else np.hstack([self.origin, self.orientation])
 
     def copy(self) -> "Shaft":
         """Returns an independent copy of this Shaft."""

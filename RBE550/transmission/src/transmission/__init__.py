@@ -22,6 +22,7 @@ __all__ = [
 from transmission.geometry import Cylinder, Box
 from transmission.collision import check_cylinders, check_hole, check_bounded_plane, check_plane
 from transmission.parts import Shaft, CaseWall, stack_cylinder_args
+from transmission.planner import rrt_star
 
 def test_check_cylinders() -> None:
     print("--- Running check_cylinders tests ---")
@@ -161,6 +162,8 @@ def main() -> None:
     right_wall = CaseWall((case_thickness + (case_length/2), (case_width + case_thickness) / 2, 0), case_length,
                          case_thickness, case_height, right_wall_holes)
 
+    goal_region = Box((right_wall.body.origin[0], right_wall.body.origin[1] + 100, case_height/2), 50, 50, 10, (0,0,1))
+
     # Render objects
     fig = plt.figure(figsize=(12, 9))
     ax = fig.add_subplot(111, projection='3d')
@@ -172,6 +175,7 @@ def main() -> None:
     floor.render(ax, color='dimgray', alpha=0.4)
     left_wall.render(ax, color='lightgray', alpha=0.4)
     right_wall.render(ax, color='lightgray', alpha=0.4)
+    goal_region.render(ax, color='green', alpha=0.2)
 
     ax.set_xlabel('X')
     ax.set_ylabel('Y')
@@ -206,7 +210,7 @@ def main() -> None:
     print(f"Total collision check time: {total_time:.2f} ms\n")
 
     plt.show(block=True)
-
+    rrt_star(mainshaft, [countershaft, front_wall, back_wall, right_wall, left_wall, floor], goal_region)
 
 if __name__ == '__main__':
     main()
