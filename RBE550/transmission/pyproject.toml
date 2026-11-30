@@ -12,6 +12,7 @@ dependencies = [
     "matplotlib",
     "scipy>=1.18.1",
     "scipy-stubs~=1.18.1",
+    "astar"
 ]
 
 [project.scripts]
