@@ -209,8 +209,9 @@ def main() -> None:
     total_time = (time.perf_counter() - t_start) * 1000.0
     print(f"Total collision check time: {total_time:.2f} ms\n")
 
+    # Run RRT* expanding into the same figure and axes
+    print(rrt_star(mainshaft, [countershaft, front_wall, back_wall, right_wall, left_wall, floor], goal_region, fig=ax))
     plt.show(block=True)
-    rrt_star(mainshaft, [countershaft, front_wall, back_wall, right_wall, left_wall, floor], goal_region)
 
 if __name__ == '__main__':
     main()

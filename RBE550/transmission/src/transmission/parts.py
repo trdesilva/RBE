@@ -1,3 +1,4 @@
+import math
 import transmission.geometry as geo
 import transmission.collision as col
 import numpy as np
@@ -147,6 +148,76 @@ def stack_cylinder_args(cylinder_args, offset, radius, height):
     return cylinder_args
 
 
+def _point_to_rect_dist_sq(pt, verts) -> float:
+    """
+    Computes the squared Euclidean distance from a 3D point pt to a bounded rectangle
+    defined by 4 cyclic vertices.
+    """
+    v0x, v0y, v0z = float(verts[0][0]), float(verts[0][1]), float(verts[0][2])
+    ux, uy, uz = float(verts[1][0]) - v0x, float(verts[1][1]) - v0y, float(verts[1][2]) - v0z
+    vx, vy, vz = float(verts[3][0]) - v0x, float(verts[3][1]) - v0y, float(verts[3][2]) - v0z
+    dx, dy, dz = float(pt[0]) - v0x, float(pt[1]) - v0y, float(pt[2]) - v0z
+    u_sq = ux * ux + uy * uy + uz * uz
+    v_sq = vx * vx + vy * vy + vz * vz
+    alpha = (dx * ux + dy * uy + dz * uz) / u_sq
+    beta = (dx * vx + dy * vy + dz * vz) / v_sq
+    if alpha < 0.0:
+        alpha = 0.0
+    elif alpha > 1.0:
+        alpha = 1.0
+    if beta < 0.0:
+        beta = 0.0
+    elif beta > 1.0:
+        beta = 1.0
+    cx = alpha * ux + beta * vx - dx
+    cy = alpha * uy + beta * vy - dy
+    cz = alpha * uz + beta * vz - dz
+    return cx * cx + cy * cy + cz * cz
+
+
+def _is_point_in_box(pt, box: geo.Box) -> bool:
+    """
+    Checks whether a 3D point pt lies inside (or on the boundary of) a Box.
+    """
+    px = float(pt[0]) - float(box.origin[0])
+    py = float(pt[1]) - float(box.origin[1])
+    pz = float(pt[2]) - float(box.origin[2])
+    ax_x = box.faces[(1, 0, 0)].direction
+    ax_y = box.faces[(0, 1, 0)].direction
+    ax_z = box.faces[(0, 0, 1)].direction
+    hx = float(box.width) * 0.5 + 1e-9
+    hy = float(box.length) * 0.5 + 1e-9
+    hz = float(box.height) + 1e-9
+    dx = px * float(ax_x[0]) + py * float(ax_x[1]) + pz * float(ax_x[2])
+    if dx < -hx or dx > hx:
+        return False
+    dy = px * float(ax_y[0]) + py * float(ax_y[1]) + pz * float(ax_y[2])
+    if dy < -hy or dy > hy:
+        return False
+    dz = px * float(ax_z[0]) + py * float(ax_z[1]) + pz * float(ax_z[2])
+    return -1e-9 <= dz <= hz
+
+
+def _is_cylinder_in_hole(cyl: geo.Cylinder, holes) -> bool:
+    for hole in holes:
+        if isinstance(hole, geo.Cylinder) and col.check_hole(cyl, hole):
+            return True
+        elif isinstance(hole, geo.Box):
+            through_side = False
+            for hole_side in (hole.faces[(0, -1, 0)],
+                              hole.faces[(0, 1, 0)],
+                              hole.faces[(-1, 0, 0)],
+                              hole.faces[(1, 0, 0)]):
+                if col.check_bounded_plane(cyl, hole_side.verts):
+                    through_side = True
+                    break
+            if not through_side:
+                if (col.check_bounded_plane(cyl, hole.faces[(0, 0, -1)].verts) or
+                        col.check_bounded_plane(cyl, hole.faces[(0, 0, 1)].verts)):
+                    return True
+    return False
+
+
 class Shaft:
     def __init__(self, cylinder_args, origin, orientation=None, direction=None):
         """
@@ -166,6 +237,7 @@ class Shaft:
         self.cylinders = []
         for origin_z, radius, height in cylinder_args:
             self.cylinders.append(geo.Cylinder((0, 0, origin_z - midpoint_z), radius, height, (0, 0, 1)))
+        self._compute_bounding_cylinder()
         self.origin = np.asarray(origin, dtype=float)
 
         orient_arg = orientation if orientation is not None else direction
@@ -179,6 +251,20 @@ class Shaft:
             self.rotation = rotation_from_z_to_vector(orient_arg)
         else:
             raise ValueError(f"Invalid orientation/direction: {orient_arg}")
+
+    def _compute_bounding_cylinder(self):
+        if self.cylinders:
+            min_z = min(float(c.origin[2]) for c in self.cylinders)
+            max_z = max(float(c.origin[2]) + float(c.height) for c in self.cylinders)
+            max_r = max(float(c.radius) for c in self.cylinders)
+            height = max_z - min_z
+            self.bounding_cylinder = geo.Cylinder((0.0, 0.0, min_z), max_r, height, (0.0, 0.0, 1.0))
+            self._bounding_mid_z = 0.5 * (min_z + max_z)
+            self._bounding_sphere_r = math.hypot(0.5 * height, max_r)
+        else:
+            self.bounding_cylinder = None
+            self._bounding_mid_z = 0.0
+            self._bounding_sphere_r = 0.0
 
     @property
     def orientation(self) -> np.ndarray:
@@ -266,15 +352,25 @@ class Shaft:
         """Returns an independent copy of this Shaft."""
         s = Shaft([], self.origin.copy(), orientation=self.rotation)
         s.cylinders = list(self.cylinders)
+        s.bounding_cylinder = self.bounding_cylinder
+        s._bounding_mid_z = self._bounding_mid_z
+        s._bounding_sphere_r = self._bounding_sphere_r
         return s
 
+    def get_global_bounding_cylinder(self) -> tuple[geo.Cylinder, np.ndarray] | tuple[None, None]:
+        if self.bounding_cylinder is None:
+            return None, None
+        gd = self.rotation.apply(np.array([0.0, 0.0, 1.0]))
+        go = self.origin + self.bounding_cylinder.origin[2] * gd
+        mid = self.origin + self._bounding_mid_z * gd
+        return geo.Cylinder(go, self.bounding_cylinder.radius, self.bounding_cylinder.height, gd), mid
+
     def get_global_cylinders(self):
-        rot = self.rotation
+        gd = self.rotation.apply(np.array([0.0, 0.0, 1.0]))
         orig = self.origin
         res = []
         for c in self.cylinders:
-            go = rot.apply(c.origin) + orig
-            gd = rot.apply(c.direction)
+            go = orig + c.origin[2] * gd
             res.append(geo.Cylinder(go, c.radius, c.height, gd))
         return res
 
@@ -306,41 +402,86 @@ class Shaft:
     plot = render
 
     def collide(self, other):
-        cylinders_self = self.get_global_cylinders()
+        bound_self, mid_self = self.get_global_bounding_cylinder()
+        if bound_self is None:
+            return False
+
         if isinstance(other, Shaft):
-            cylinders_other = other.get_global_cylinders()
-            for c1 in cylinders_self:
-                for c2 in cylinders_other:
+            bound_other, mid_other = other.get_global_bounding_cylinder()
+            if bound_other is None:
+                return False
+
+            # Early termination 1: bounding spheres around shaft midpoints
+            diff = mid_self - mid_other
+            r_sum = self._bounding_sphere_r + other._bounding_sphere_r
+            if float(np.dot(diff, diff)) > r_sum * r_sum + 1e-9:
+                return False
+
+            # Early termination 2: bounding cylinders
+            if not col.check_cylinders(bound_self, bound_other):
+                return False
+
+            # Prune individual cylinders against opposing bounding cylinder before pairwise checks
+            candidates_other = [c2 for c2 in other.get_global_cylinders() if col.check_cylinders(bound_self, c2)]
+            if not candidates_other:
+                return False
+
+            for c1 in self.get_global_cylinders():
+                if not col.check_cylinders(c1, bound_other):
+                    continue
+                for c2 in candidates_other:
                     if col.check_cylinders(c1, c2):
                         return True
             return False
 
-        elif isinstance(other, CaseWall):
-            for cyl in cylinders_self:
-                for face in other.body.faces.values():
-                    if col.check_bounded_plane(cyl, face.verts):
-                        in_hole = False
-                        for hole in other.holes:
-                            if isinstance(hole, geo.Cylinder) and col.check_hole(cyl, hole):
-                                in_hole = True
-                                break
-                            elif isinstance(hole, geo.Box):
-                                through_side = False
-                                for hole_side in [hole.faces[i] for i in ((0, -1, 0),
-                                                                          (0, 1, 0),
-                                                                          (-1, 0, 0),
-                                                                          (1, 0, 0))]:
-                                    if col.check_bounded_plane(cyl, hole_side.verts):
-                                        through_side = True
-                                        break
-                                if not through_side:
-                                    if (col.check_bounded_plane(cyl, hole.faces[(0, 0, -1)].verts) or
-                                        col.check_bounded_plane(cyl, hole.faces[(0, 0, 1)].verts)):
-                                        in_hole = True
-                                        break
+        elif isinstance(other, (CaseWall, geo.Box)):
+            is_box = isinstance(other, geo.Box)
+            box = other if is_box else other.body
+            holes = None if is_box else other.holes
 
-                        if not in_hole:
+            r_sph_sq = self._bounding_sphere_r * self._bounding_sphere_r
+            # Filter faces within shaft bounding sphere and order closest face to mid_self first
+            candidate_faces = []
+            for face in box.faces.values():
+                d_sq = _point_to_rect_dist_sq(mid_self, face.verts)
+                if d_sq <= r_sph_sq + 1e-9:
+                    candidate_faces.append((d_sq, face))
+
+            if not candidate_faces:
+                return is_box and _is_point_in_box(mid_self, box)
+
+            candidate_faces.sort(key=lambda item: item[0])
+
+            cylinders_self = None
+            in_hole_cache = None
+            has_holes = bool(holes)
+
+            for _, face in candidate_faces:
+                if not col.check_bounded_plane(bound_self, face.verts):
+                    continue
+
+                if cylinders_self is None:
+                    cylinders_self = self.get_global_cylinders()
+                    in_hole_cache = [None] * len(cylinders_self) if has_holes else None
+
+                for idx, cyl in enumerate(cylinders_self):
+                    if in_hole_cache is not None and in_hole_cache[idx] is True:
+                        continue
+                    if col.check_bounded_plane(cyl, face.verts):
+                        if in_hole_cache is None:
                             return True
+                        if in_hole_cache[idx] is None:
+                            in_hole_cache[idx] = _is_cylinder_in_hole(cyl, holes)
+                        if not in_hole_cache[idx]:
+                            return True
+
+            if is_box:
+                if cylinders_self is None:
+                    return _is_point_in_box(mid_self, box)
+                for cyl in cylinders_self:
+                    cyl_mid = cyl.origin + 0.5 * cyl.height * cyl.direction
+                    if _is_point_in_box(cyl_mid, box):
+                        return True
 
         return False
 

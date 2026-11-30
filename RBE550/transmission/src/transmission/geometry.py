@@ -29,7 +29,7 @@ class Cylinder:
     def __repr__(self):
         return f'{self.radius}r x {self.height}h @ {self.origin}, {self.direction}'
 
-    def render(self, fig, resolution=50, caps=True, **kwargs):
+    def render(self, fig, resolution=20, caps=True, **kwargs):
         """
         Renders the Cylinder as a 3D surface in the given matplotlib figure or axes.
 

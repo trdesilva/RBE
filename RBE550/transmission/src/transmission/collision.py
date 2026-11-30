@@ -1,3 +1,4 @@
+import math
 import numpy as np
 import matplotlib.pyplot as plt
 import mpl_toolkits.mplot3d as plt3
@@ -22,11 +23,19 @@ def check_cylinders(c1: Cylinder, c2: Cylinder, fig: plt.Figure|None = None):
         s = c1.height*c1.direction # axis of c1
         w = c2.height*c2.direction # axis of c2
         n = np.cross(s, w) # common normal of c1 and c2
-        if np.linalg.norm(n) == 0:
-            # c1 and c2 are parallel
-            return np.linalg.norm(c2.origin - c1.origin) <= c1.radius + c2.radius
-        t1 = np.dot(np.cross((c2.origin - c1.origin), w), n)/np.dot(n, n) # distance parameter along s for where n meets
-        t2 = np.dot(np.cross((c2.origin - c1.origin), s), n)/np.dot(n, n) # distance parameter along w for where n meets
+        n_norm_sq = float(np.dot(n, n))
+        if n_norm_sq < 1e-18 * (c1.height * c2.height) ** 2:
+            # c1 and c2 are parallel: check radial separation and axial interval overlap
+            diff = c2.origin - c1.origin
+            proj = float(np.dot(diff, c1.direction))
+            d_perp_sq = float(np.dot(diff, diff)) - proj * proj
+            if d_perp_sq > (c1.radius + c2.radius) ** 2 + 1e-9:
+                return False
+            proj_end = proj + c2.height * float(np.dot(c2.direction, c1.direction))
+            c2_min, c2_max = (proj, proj_end) if proj <= proj_end else (proj_end, proj)
+            return max(0.0, c2_min) <= min(c1.height, c2_max) + 1e-9
+        t1 = np.dot(np.cross((c2.origin - c1.origin), w), n)/n_norm_sq # distance parameter along s for where n meets
+        t2 = np.dot(np.cross((c2.origin - c1.origin), s), n)/n_norm_sq # distance parameter along w for where n meets
         p = c1.origin + t1*s # point where n meets s
         q = c2.origin + t2*w # point where n meets w
         if np.linalg.norm(p - q) > c1.radius + c2.radius:
@@ -52,7 +61,12 @@ def _on_test(c1, s, c2, w, t2):
     tp2 = c2.origin if t2 <= 0.5 else c2.origin + w # closest point on c2's axis to the common normal
     p1 = c1.origin - np.dot(c1.origin - tp2, c1.direction)*c1.direction # closest point on c1's axis to tp2
     if np.linalg.norm(tp2 - p1) <= c1.radius + c2.radius:
-        t3 = np.dot(p1 - c1.origin, c1.direction) # distance param along s from c1.origin to p1
+        dot_d = float(np.dot(c1.direction, c2.direction))
+        if abs(dot_d) > 1e-9:
+            lam = float(np.dot(tp2 - c1.origin, c2.direction) / dot_d)
+            if 0.0 <= lam <= c1.height and np.linalg.norm(c1.origin + lam * c1.direction - tp2) <= c2.radius:
+                return True
+        t3 = np.dot(p1 - c1.origin, c1.direction) / c1.height # distance param along s from c1.origin to p1
         if t3 < 0 or 1 < t3:
             tp1 = c1.origin if t3 <= 0 else c1.origin + s # closest point on c1's axis to tp2
             if np.linalg.norm(tp1 - p1) > c2.radius:
@@ -71,29 +85,57 @@ def _on_test(c1, s, c2, w, t2):
         return False
 
 def _tp2_search(c1, c2, tp2):
-    theta = 0
-    inc = np.pi/2
+    # Scalar 3D math and precomputed orthonormal end-cap basis
+    d1x, d1y, d1z = float(c1.direction[0]), float(c1.direction[1]), float(c1.direction[2])
+    d2x, d2y, d2z = float(c2.direction[0]), float(c2.direction[1]), float(c2.direction[2])
+    o1x, o1y, o1z = float(c1.origin[0]), float(c1.origin[1]), float(c1.origin[2])
+    tp2x, tp2y, tp2z = float(tp2[0]), float(tp2[1]), float(tp2[2])
+
+    nx = d1y * d2z - d1z * d2y
+    ny = d1z * d2x - d1x * d2z
+    nz = d1x * d2y - d1y * d2x
+    n_len = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if n_len < 1e-12:
+        return tp2, c1.origin, 0.0
+
+    scale = c2.radius / n_len
+    ux, uy, uz = nx * scale, ny * scale, nz * scale
+    vx = d2y * uz - d2z * uy
+    vy = d2z * ux - d2x * uz
+    vz = d2x * uy - d2y * ux
+
+    theta = 0.0
+    inc = math.pi / 2.0
     p1_prime = c1.origin
-    t3_prime = 0
-    # use Rodrigues' rotation formula to test different points around the edge of c2
-    n = np.cross(c1.direction, c2.direction)
-    tp2_delta = c2.radius*n/np.linalg.norm(n) # center to edge of c2 face along common normal with c1
-    delta_ax_cross = np.cross(c2.direction, tp2_delta)
-    result = (tp2 + tp2_delta, p1_prime, t3_prime)
+    t3_prime = 0.0
+    result = (tp2 + np.array([ux, uy, uz]), p1_prime, t3_prime)
+
     while inc > 0.01:
-        d_min = np.inf
+        d_min = math.inf
         counter = 0
         while True:
-            tp2_prime = tp2 + (c2.direction * np.dot(c2.direction, tp2_delta) + # rotate tp2_delta by theta
-                               np.cross(np.cos(theta) * delta_ax_cross, c2.direction) +
-                               np.sin(theta) * delta_ax_cross)
-            p1_prime = c1.origin - (np.dot((c1.origin - tp2_prime), c1.direction) * c1.direction)
-            d = np.linalg.norm(p1_prime - tp2_prime)
+            cos_t = math.cos(theta)
+            sin_t = math.sin(theta)
+            tp2_px = tp2x + cos_t * ux + sin_t * vx
+            tp2_py = tp2y + cos_t * uy + sin_t * vy
+            tp2_pz = tp2z + cos_t * uz + sin_t * vz
+
+            # Closest point on c1 axis line to tp2_prime
+            proj = (tp2_px - o1x) * d1x + (tp2_py - o1y) * d1y + (tp2_pz - o1z) * d1z
+            p1_px = o1x + proj * d1x
+            p1_py = o1y + proj * d1y
+            p1_pz = o1z + proj * d1z
+
+            dx = p1_px - tp2_px
+            dy = p1_py - tp2_py
+            dz = p1_pz - tp2_pz
+            d = math.sqrt(dx * dx + dy * dy + dz * dz)
+
             if d < d_min:
                 d_min = d
-                t3_prime = np.dot(p1_prime - c1.origin, c1.direction)
-                result = (tp2_prime, p1_prime, t3_prime)
-                if 0 <= t3_prime <= 1 and d < c1.radius:
+                t3_prime = proj / c1.height
+                result = (np.array([tp2_px, tp2_py, tp2_pz]), np.array([p1_px, p1_py, p1_pz]), t3_prime)
+                if 0.0 <= t3_prime <= 1.0 and d < c1.radius:
                     # collision guaranteed, stop searching
                     return result
                 theta += inc
@@ -103,8 +145,8 @@ def _tp2_search(c1, c2, tp2):
         if counter == 0:
             theta -= inc
         else:
-            theta -= 2*inc
-        inc /= 2
+            theta -= 2.0 * inc
+        inc *= 0.5
     return result
 
 def _end_test(c1, s, tp1, c2, w, tp2):
@@ -145,6 +187,17 @@ def _off_test(c1, s, c2, w, is_retry = False):
 
 def _plot_vectors(vectors: np.typing.NDArray, origins:np.typing.NDArray, ax: plt3.Axes3D):
     ax.quiver(*origins.reshape((3, -1)), *vectors.reshape((3, -1)))
+
+def _dot3(a, b) -> float:
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+
+def _cross3(a, b) -> tuple[float, float, float]:
+    return (a[1]*b[2] - a[2]*b[1],
+            a[2]*b[0] - a[0]*b[2],
+            a[0]*b[1] - a[1]*b[0])
+
+def _sub3(a, b) -> tuple[float, float, float]:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
 def _cylinder_axis_plane_intersection(origin, direction, plane_pt, plane_normal, dot_d: float | None = None):
     """
@@ -272,6 +325,41 @@ def _segment_intersects_unit_square(x1, y1, x2, y2):
                     u2 = t
     return u1 <= u2
 
+def _segment_intersects_cylinder(a, b, orig, d, h, r_sq) -> bool:
+    """
+    Checks if the 3D line segment [a, b] intersects a finite cylinder (orig, d, h, r).
+    """
+    e = _sub3(b, a)
+    ao = _sub3(a, orig)
+    h0 = _dot3(ao, d)
+    hd = _dot3(e, d)
+    if abs(hd) < 1e-12:
+        if h0 < -1e-9 or h0 > h + 1e-9:
+            return False
+        sa, sb = 0.0, 1.0
+    else:
+        s0, s1 = -h0 / hd, (h - h0) / hd
+        if s0 > s1:
+            s0, s1 = s1, s0
+        sa = 0.0 if s0 < 0.0 else s0
+        sb = 1.0 if s1 > 1.0 else s1
+        if sa > sb + 1e-9:
+            return False
+
+    w0 = (ao[0] - h0 * d[0], ao[1] - h0 * d[1], ao[2] - h0 * d[2])
+    wd = (e[0] - hd * d[0], e[1] - hd * d[1], e[2] - hd * d[2])
+    qa = _dot3(wd, wd)
+    qb = 2.0 * _dot3(w0, wd)
+    qc = _dot3(w0, w0) - r_sq
+    if qa < 1e-18:
+        return qc <= 1e-9
+    disc = qb * qb - 4.0 * qa * qc
+    if disc < -1e-12:
+        return False
+    sq = math.sqrt(max(0.0, disc))
+    inv2a = 0.5 / qa
+    return max(sa, (-qb - sq) * inv2a) <= min(sb, (-qb + sq) * inv2a) + 1e-9
+
 def check_hole(c_obj: Cylinder, c_hole: Cylinder, fig: plt.Figure|None = None) -> bool:
     """
     Analytically determines whether a solid cylindrical object passes through a
@@ -392,109 +480,190 @@ def check_bounded_plane(cylinder: Cylinder, vertices: np.typing.NDArray, fig: pl
     """
     ax = None
     try:
-        vertices = np.asarray(vertices, dtype=float)
-        V0 = vertices[0]
-        w1 = vertices[1] - V0
-        w2 = vertices[2] - V0
-        w3 = vertices[3] - V0
+        v0 = (float(vertices[0][0]), float(vertices[0][1]), float(vertices[0][2]))
+        v1 = (float(vertices[1][0]), float(vertices[1][1]), float(vertices[1][2]))
+        v2 = (float(vertices[2][0]), float(vertices[2][1]), float(vertices[2][2]))
+        w1 = _sub3(v1, v0)
+        w2 = _sub3(v2, v0)
 
-        # Identify adjacent edges u and v of the rectangle
-        dots = [(abs(np.dot(w1, w2)), w1, w2),
-                (abs(np.dot(w1, w3)), w1, w3),
-                (abs(np.dot(w2, w3)), w2, w3)]
-        dots.sort(key=lambda x: x[0])
-        _, u, v = dots[0]
-        u_norm_sq = float(np.dot(u, u))
-        v_norm_sq = float(np.dot(v, v))
+        # Plane normal from any two non-collinear vectors in the rectangle
+        n_raw = _cross3(w1, w2)
+        n_len = math.sqrt(_dot3(n_raw, n_raw))
+        pn = (n_raw[0] / n_len, n_raw[1] / n_len, n_raw[2] / n_len)
 
-        plane_norm_vec = np.cross(u, v)
-        plane_normal = plane_norm_vec / np.linalg.norm(plane_norm_vec)
+        d = (float(cylinder.direction[0]), float(cylinder.direction[1]), float(cylinder.direction[2]))
+        d_sq = _dot3(d, d)
+        if abs(d_sq - 1.0) > 1e-12:
+            inv_d = 1.0 / math.sqrt(d_sq)
+            d = (d[0] * inv_d, d[1] * inv_d, d[2] * inv_d)
 
-        d_cyl = cylinder.direction / np.linalg.norm(cylinder.direction)
-        s = cylinder.height * d_cyl
+        orig = (float(cylinder.origin[0]), float(cylinder.origin[1]), float(cylinder.origin[2]))
+        h = float(cylinder.height)
+        r = float(cylinder.radius)
+
+        # Signed distances of cylinder axis endpoints to infinite plane
+        dot_d = _dot3(d, pn)
+        d_bot = _dot3(_sub3(orig, v0), pn)
+        d_top = d_bot + h * dot_d
+        sin_sq = max(0.0, 1.0 - dot_d * dot_d)
+        r_proj = r * math.sqrt(sin_sq)
+
+        # Early termination 1: cylinder lies completely on one side of the infinite plane
+        misses_plane = ((d_bot > r_proj + 1e-9 and d_top > r_proj + 1e-9) or
+                        (d_bot < -r_proj - 1e-9 and d_top < -r_proj - 1e-9))
+
+        if fig is None and misses_plane:
+            return False
+
+        # Identify adjacent orthogonal edges u and v of the rectangle (deferred until needed)
+        v3 = (float(vertices[3][0]), float(vertices[3][1]), float(vertices[3][2]))
+        w3 = _sub3(v3, v0)
+        d13 = abs(_dot3(w1, w3))
+        d12 = abs(_dot3(w1, w2))
+        d23 = abs(_dot3(w2, w3))
+        if d13 <= d12 and d13 <= d23:
+            u, v = w1, w3
+        elif d12 <= d23:
+            u, v = w1, w2
+        else:
+            u, v = w2, w3
+        u_norm_sq = _dot3(u, u)
+        v_norm_sq = _dot3(v, v)
+        tol = 1e-7
 
         if fig is not None:
             ax = cylinder.render(fig, alpha=0.6, color='cyan')
-            rect_loop = np.array([V0, V0 + u, V0 + u + v, V0 + v, V0])
+            rect_loop = np.array([
+                v0,
+                (v0[0] + u[0], v0[1] + u[1], v0[2] + u[2]),
+                (v0[0] + u[0] + v[0], v0[1] + u[1] + v[1], v0[2] + u[2] + v[2]),
+                (v0[0] + v[0], v0[1] + v[1], v0[2] + v[2]),
+                v0
+            ])
             ax.plot(rect_loop[:, 0], rect_loop[:, 1], rect_loop[:, 2], color='blue', linewidth=2, label='Bounded Plane')
             try:
                 poly = Poly3DCollection([rect_loop[:4]], alpha=0.25, facecolor='gold', edgecolor='blue')
                 ax.add_collection3d(poly)
             except Exception:
                 pass
+            if misses_plane:
+                ax.set_title("Cylinder misses infinite plane: No Collision")
+                return False
 
-        # Step 1: Find test point at which cylinder's axis intersects the plane (or check parallel)
-        tp, lam, dot_d = _cylinder_axis_plane_intersection(cylinder.origin, d_cyl, V0, plane_normal)
-
-        if tp is None:
-            # Cylinder axis is parallel to the plane
-            diff = cylinder.origin - V0
-            parallel_dist = abs(float(np.dot(diff, plane_normal)))
-            result = parallel_dist <= cylinder.radius
+        # Case 1: Cylinder axis is parallel to the plane
+        if abs(dot_d) < 1e-9:
+            w_half = math.sqrt(max(0.0, r * r - d_bot * d_bot))
+            e_perp = _cross3(d, pn)
+            c_cyl = (orig[0] - d_bot * pn[0] + 0.5 * h * d[0],
+                     orig[1] - d_bot * pn[1] + 0.5 * h * d[1],
+                     orig[2] - d_bot * pn[2] + 0.5 * h * d[2])
+            dc = _sub3(c_cyl, v0)
+            ac = _dot3(dc, u) / u_norm_sq
+            bc = _dot3(dc, v) / v_norm_sq
+            du, dv = _dot3(d, u), _dot3(d, v)
+            eu, ev = _dot3(e_perp, u), _dot3(e_perp, v)
+            ha = (0.5 * h * abs(du) + w_half * abs(eu)) / u_norm_sq
+            hb = (0.5 * h * abs(dv) + w_half * abs(ev)) / v_norm_sq
+            result = True
+            if ac + ha < -tol or ac - ha > 1.0 + tol or bc + hb < -tol or bc - hb > 1.0 + tol:
+                result = False
+            else:
+                rc = (v0[0] + 0.5 * (u[0] + v[0]) - c_cyl[0],
+                      v0[1] + 0.5 * (u[1] + v[1]) - c_cyl[1],
+                      v0[2] + 0.5 * (u[2] + v[2]) - c_cyl[2])
+                if abs(_dot3(rc, d)) > 0.5 * h + 0.5 * (abs(du) + abs(dv)) + tol:
+                    result = False
+                elif abs(_dot3(rc, e_perp)) > w_half + 0.5 * (abs(eu) + abs(ev)) + tol:
+                    result = False
             if ax is not None:
                 ax.set_title(f"Axis Parallel: {'Collision' if result else 'No Collision'}")
             return result
 
+        # Axis intersection point with the infinite plane
+        lam = -d_bot / dot_d
+        tp = (orig[0] + lam * d[0], orig[1] + lam * d[1], orig[2] + lam * d[2])
         if ax is not None:
             ax.scatter([tp[0]], [tp[1]], [tp[2]], color='purple', s=50, label='Test point')
 
-        # Step 2: If test point is outside the cylinder and > 1 radius from either end, terminate
-        if lam < -cylinder.radius or lam > cylinder.height + cylinder.radius:
-            if ax is not None:
-                ax.set_title("Test Point Outside (>1r from ends): No Collision")
-            return False
+        dtp = _sub3(tp, v0)
+        alpha_tp = _dot3(dtp, u) / u_norm_sq
+        beta_tp = _dot3(dtp, v) / v_norm_sq
 
-        # Step 3: Find slice plane at tp normal to cylinder axis, and intersection line with bounded plane
-        m = np.cross(s, plane_normal)
-        m_norm_sq = float(np.dot(m, m))
-        t = lam / cylinder.height
-
-        if m_norm_sq < 1e-18:
-            # Two planes are parallel (cylinder axis is perpendicular to the bounded plane)
-            # Check whether cylinder penetrates plane and intersects the rectangle
-            if not (0.0 <= t <= 1.0):
-                if ax is not None:
-                    ax.set_title("Planes Parallel: No Collision")
-                return False
-            alpha = float(np.dot(tp - V0, u) / u_norm_sq)
-            beta = float(np.dot(tp - V0, v) / v_norm_sq)
-            alpha_c = np.clip(alpha, 0.0, 1.0)
-            beta_c = np.clip(beta, 0.0, 1.0)
-            closest_pt = V0 + alpha_c * u + beta_c * v
-            dist_sq = float(np.dot(tp - closest_pt, tp - closest_pt))
-            result = dist_sq <= (cylinder.radius ** 2) + 1e-9
+        # Case 2: Cylinder axis is perpendicular to the plane (disk intersection)
+        if sin_sq < 1e-18:
+            ac = min(max(alpha_tp, 0.0), 1.0)
+            bc = min(max(beta_tp, 0.0), 1.0)
+            closest = (v0[0] + ac * u[0] + bc * v[0],
+                       v0[1] + ac * u[1] + bc * v[1],
+                       v0[2] + ac * u[2] + bc * v[2])
+            diff = _sub3(closest, tp)
+            result = _dot3(diff, diff) <= r * r + 1e-9
             if ax is not None:
                 ax.set_title(f"Planes Parallel: {'Collision' if result else 'No Collision'}")
             return result
 
-        xyz0, m = _plane_intersection(s, tp, plane_normal, V0, m=m)
+        # Case 3: Oblique axis
+        # Quick accept: axis pierces inside the rectangle within cylinder height
+        if fig is None and 0.0 <= lam <= h and (-tol <= alpha_tp <= 1.0 + tol) and (-tol <= beta_tp <= 1.0 + tol):
+            return True
 
-        # Step 4 & 5: Parametric equation for distance between line and test point; solve roots
-        roots, disc = _line_cylinder_roots(m, xyz0, tp, cylinder.radius, m_dot_m=m_norm_sq)
-
-        if roots is None:
-            # Imaginary roots: bounded plane does not pass through the cylinder
+        # Early termination 2: rectangle is farther from tp than the ellipse's major semi-axis (r / |dot_d|)
+        ac = min(max(alpha_tp, 0.0), 1.0)
+        bc = min(max(beta_tp, 0.0), 1.0)
+        closest = (v0[0] + ac * u[0] + bc * v[0],
+                   v0[1] + ac * u[1] + bc * v[1],
+                   v0[2] + ac * u[2] + bc * v[2])
+        diff_c = _sub3(closest, tp)
+        r_max = r / abs(dot_d)
+        if _dot3(diff_c, diff_c) > r_max * r_max + 1e-7:
             if ax is not None:
-                ax.set_title("Imaginary Roots: No Collision")
+                ax.set_title("Outside Bounding Ellipse: No Collision")
             return False
 
-        # Step 6: Roots are real; calculate point in space for each root and check if inside rectangle
-        p1 = xyz0 + roots[0] * m
-        p2 = xyz0 + roots[1] * m
+        # Intersection line of cylinder slice/end-cap plane and bounded plane: direction m = d x pn
+        m = _cross3(d, pn)
+        inv_m = 1.0 / math.sqrt(sin_sq)
+        m_unit = (m[0] * inv_m, m[1] * inv_m, m[2] * inv_m)
 
-        alpha1 = float(np.dot(p1 - V0, u) / u_norm_sq)
-        beta1 = float(np.dot(p1 - V0, v) / v_norm_sq)
-        alpha2 = float(np.dot(p2 - V0, u) / u_norm_sq)
-        beta2 = float(np.dot(p2 - V0, v) / v_norm_sq)
+        if 0.0 <= lam <= h:
+            # Slice at tp lies on both planes, so xyz0 = tp and roots are +/- r along m_unit
+            x0 = tp
+            half_len = r
+        else:
+            # Slice at the closer end cap; closest point on intersection line to end-cap center
+            c_end = orig if lam < 0.0 else (orig[0] + h * d[0], orig[1] + h * d[1], orig[2] + h * d[2])
+            d_end = d_bot if lam < 0.0 else d_top
+            gamma = -d_end / sin_sq
+            x0 = (c_end[0] + gamma * (pn[0] - dot_d * d[0]),
+                  c_end[1] + gamma * (pn[1] - dot_d * d[1]),
+                  c_end[2] + gamma * (pn[2] - dot_d * d[2]))
+            half_len = math.sqrt(max(0.0, r * r - (d_end * d_end) / sin_sq))
 
-        tol = 1e-7
-        in1 = (-tol <= alpha1 <= 1.0 + tol) and (-tol <= beta1 <= 1.0 + tol)
-        in2 = (-tol <= alpha2 <= 1.0 + tol) and (-tol <= beta2 <= 1.0 + tol)
-        collides = in1 or in2 or _segment_intersects_unit_square(alpha1, beta1, alpha2, beta2)
+        p1 = (x0[0] - half_len * m_unit[0], x0[1] - half_len * m_unit[1], x0[2] - half_len * m_unit[2])
+        p2 = (x0[0] + half_len * m_unit[0], x0[1] + half_len * m_unit[1], x0[2] + half_len * m_unit[2])
+
+        dp1, dp2 = _sub3(p1, v0), _sub3(p2, v0)
+        a1, b1 = _dot3(dp1, u) / u_norm_sq, _dot3(dp1, v) / v_norm_sq
+        a2, b2 = _dot3(dp2, u) / u_norm_sq, _dot3(dp2, v) / v_norm_sq
+
+        in1 = (-tol <= a1 <= 1.0 + tol) and (-tol <= b1 <= 1.0 + tol)
+        in2 = (-tol <= a2 <= 1.0 + tol) and (-tol <= b2 <= 1.0 + tol)
+        collides = (0.0 <= lam <= h and (-tol <= alpha_tp <= 1.0 + tol) and (-tol <= beta_tp <= 1.0 + tol)) or \
+                   in1 or in2 or _segment_intersects_unit_square(a1, b1, a2, b2)
+
+        if not collides:
+            r_sq = r * r
+            p10 = (v0[0] + u[0], v0[1] + u[1], v0[2] + u[2])
+            p11 = (p10[0] + v[0], p10[1] + v[1], p10[2] + v[2])
+            p01 = (v0[0] + v[0], v0[1] + v[1], v0[2] + v[2])
+            collides = (_segment_intersects_cylinder(v0, p10, orig, d, h, r_sq) or
+                        _segment_intersects_cylinder(p10, p11, orig, d, h, r_sq) or
+                        _segment_intersects_cylinder(p11, p01, orig, d, h, r_sq) or
+                        _segment_intersects_cylinder(p01, v0, orig, d, h, r_sq))
 
         if ax is not None:
-            m_unit = m / np.sqrt(m_norm_sq)
-            line_pts = tp + np.outer(np.linspace(-cylinder.radius * 1.5, cylinder.radius * 1.5, 20), m_unit)
+            m_arr = np.array(m_unit)
+            line_pts = np.array(x0) + np.outer(np.linspace(-r * 1.5, r * 1.5, 20), m_arr)
             ax.plot(line_pts[:, 0], line_pts[:, 1], line_pts[:, 2], color='orange', linestyle='--', linewidth=1.5, label='Intersection line')
             ax.scatter([p1[0], p2[0]], [p1[1], p2[1]], [p1[2], p2[2]],
                        color=['green' if in1 else 'red', 'green' if in2 else 'red'],
